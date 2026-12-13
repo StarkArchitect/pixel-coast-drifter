@@ -1,4 +1,4 @@
-# .github/workflows/deploy.yml - Build and publish the iPhone PWA.
+# .github/workflows/deploy.yml - Build the game and publish Pages when enabled.
 name: Build and Deploy Pixel Coast Drifter
 on:
   push:
@@ -34,12 +34,15 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Configure GitHub Pages
+        if: ${{ github.event.repository.private == false }}
         uses: actions/configure-pages@v6
       - name: Upload Pages artifact
+        if: ${{ github.event.repository.private == false }}
         uses: actions/upload-pages-artifact@v5
         with:
           path: dist/
   deploy:
+    if: ${{ github.event.repository.private == false }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
