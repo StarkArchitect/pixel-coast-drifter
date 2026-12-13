@@ -1,0 +1,12 @@
+{
+  "appId": "com.starkarchitect.pixelcoastdrifter",
+  "appName": "Pixel Coast Drifter",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "ios": {
+    "contentInset": "automatic",
+    "backgroundColor": "#102a36"
+  }
+}

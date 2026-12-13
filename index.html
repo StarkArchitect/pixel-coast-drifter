@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover,user-scalable=no">
+  <meta name="theme-color" content="#102a36">
+  <meta name="description" content="Pixel Coast Drifter - an atmospheric 3D coastal driving adventure.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Coast Drifter">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icon.svg">
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <title>Pixel Coast Drifter</title>
+</head>
+<body>
+  <main id="game-root">
+    <div id="game-canvas-host"></div>
+    <div class="film-grain" aria-hidden="true"></div>
+    <header class="topbar">
+      <div class="brand"><span class="brand-icon">PC</span><span>PIXEL COAST <b>DRIFTER</b></span></div>
+      <div class="top-center"><span class="live-dot"></span><span id="world-label">SUNSET ISLAND</span></div>
+      <button class="icon-button" id="pause-button" aria-label="Pause game">Ⅱ</button>
+    </header>
+    <section id="game-hud" class="game-hud is-hidden">
+      <div class="objective-card">
+        <div class="micro-label">COASTAL DISCOVERY</div>
+        <div id="objective-text">Collect the island relics</div>
+        <div class="objective-progress"><span id="objective-fill"></span></div>
+        <div class="objective-meta"><span id="relic-count">0 / 12 RELICS</span><span id="checkpoint-label">CHECKPOINT 01</span></div>
+      </div>
+      <div class="speed-card">
+        <div class="speed-label">VELOCITY <span>KM/H</span></div>
+        <div class="speed-value"><span id="speed-value">000</span><small>KM/H</small></div>
+        <div class="speed-track"><span id="speed-fill"></span></div>
+        <div class="speed-meta"><span id="gear-value">N</span><span id="drive-state">CRUISE</span></div>
+      </div>
+      <div class="timer-card"><span>TIME</span><strong id="timer-value">00:00.0</strong><span id="mode-label">FREE ROAM</span></div>
+      <div id="toast" class="toast" role="status"></div>
+    </section>
+    <section id="touch-controls" class="touch-controls is-hidden" aria-label="Driving controls">
+      <div class="steering-zone">
+        <div id="stick-base" class="stick-base"><div id="stick-knob" class="stick-knob"></div></div>
+        <div class="control-caption">STEER</div>
+      </div>
+      <div class="pedal-zone">
+        <button class="drive-button boost-button" data-action="boost"><span>BOOST</span><b>⚡</b></button>
+        <button class="drive-button drift-button" data-action="drift"><span>DRIFT</span><b>◈</b></button>
+        <button class="drive-button brake-button" data-action="brake"><span>BRAKE</span><b>▼</b></button>
+        <button class="drive-button gas-button" data-action="gas"><span>GAS</span><b>▲</b></button>
+      </div>
+    </section>
+    <div class="quick-tools is-hidden" id="quick-tools">
+      <button id="weather-button" class="tool-button"><span>☀</span><small>WEATHER</small></button>
+      <button id="sound-button" class="tool-button"><span>♫</span><small>SOUND ON</small></button>
+      <button id="settings-button" class="tool-button"><span>⚙</span><small>SETTINGS</small></button>
+    </div>
+    <section id="start-screen" class="screen-overlay">
+      <div class="start-copy">
+        <div class="eyebrow"><span class="live-dot"></span> OPEN COAST / DRIVE YOUR STORY</div>
+        <h1>PIXEL COAST<br><em>DRIFTER</em><span class="title-period">.</span></h1>
+        <p>A quiet island. Endless coastline. One road made for the perfect drift.</p>
+        <button id="start-button" class="primary-button"><span>START YOUR DRIVE</span><b>↗</b></button>
+        <div class="start-foot"><span>3D PIXEL WORLD</span><i></i><span>ISLAND EXPLORATION</span><i></i><span>BUILT FOR IPHONE</span></div>
+      </div>
+      <div class="start-side"><div class="orbit-mark">✳</div><div class="side-note">FIND YOUR<br>OWN LINE.</div></div>
+    </section>
+    <section id="pause-screen" class="modal-screen is-hidden">
+      <div class="modal-card">
+        <div class="eyebrow">DRIVE PAUSED</div><h2>TAKE A BREATHER.</h2>
+        <p>Your island run is saved locally.</p>
+        <button id="resume-button" class="primary-button">RESUME DRIVE <b>↗</b></button>
+        <button id="restart-button" class="secondary-button">RESTART ISLAND</button>
+      </div>
+    </section>
+    <section id="settings-screen" class="modal-screen is-hidden">
+      <div class="modal-card settings-card">
+        <div class="eyebrow">GARAGE OPTIONS</div><h2>MAKE IT YOURS.</h2>
+        <label class="setting-row">GRAPHICS QUALITY
+          <select id="quality-select"><option value="high">HIGH</option><option value="balanced" selected>BALANCED</option><option value="battery">BATTERY</option></select>
+        </label>
+        <label class="setting-row">FRAME LIMIT
+          <select id="fps-select"><option value="60" selected>60 FPS</option><option value="30">30 FPS / POWER SAVE</option></select>
+        </label>
+        <label class="setting-row">STEERING
+          <select id="steer-select"><option value="joystick" selected>JOYSTICK</option><option value="buttons">LEFT / RIGHT BUTTONS</option></select>
+        </label>
+        <button id="settings-close" class="primary-button">DONE <b>✓</b></button>
+      </div>
+    </section>
+    <section id="rotate-screen" class="rotate-screen">
+      <div class="rotate-card"><div class="rotate-icon">↻</div><h2>ROTATE TO LANDSCAPE</h2><p>Pixel Coast is made for the wide open road.</p></div>
+    </section>
+    <div id="boot-status" class="boot-status">INITIALIZING ISLAND ENGINE…</div>
+  </main>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

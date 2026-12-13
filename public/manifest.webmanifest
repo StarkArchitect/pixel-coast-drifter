@@ -1,0 +1,16 @@
+{
+  "name": "Pixel Coast Drifter",
+  "short_name": "Coast Drifter",
+  "description": "An atmospheric pixel-art coastal driving adventure.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#102a36",
+  "theme_color": "#102a36",
+  "categories": ["games", "entertainment"],
+  "icons": [
+    { "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

@@ -1,0 +1,110 @@
+# .github/workflows/ios-ipa.yml - Optional signed iOS archive; manual trigger only.
+name: Build signed iOS IPA
+on:
+  workflow_dispatch:
+concurrency:
+  group: pixel-coast-ios-ipa
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Build web game
+        run: npm run build
+      - name: Generate Capacitor iOS project
+        run: |
+          npx cap add ios
+          npx cap sync ios
+      - name: Check signing configuration
+        env:
+          CERTIFICATE: \${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: \${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          PROFILE: \${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
+          TEAM: \${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -e
+          for name in CERTIFICATE CERTIFICATE_PASSWORD PROFILE TEAM; do
+            if [ -z "\${!name}" ]; then
+              echo "::error::Missing required signing secret: \${name}. A signed, installable IPA cannot be created without Apple's certificate and matching provisioning profile."
+              exit 1
+            fi
+          done
+      - name: Install Apple signing assets
+        env:
+          CERTIFICATE: \${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: \${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          PROFILE: \${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
+          KEYCHAIN_PASSWORD: \${{ secrets.APPLE_KEYCHAIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PASSWORD="\${KEYCHAIN_PASSWORD:-$(openssl rand -hex 16)}"
+          CERT_PATH="$RUNNER_TEMP/apple-signing.p12"
+          PROFILE_PATH="$RUNNER_TEMP/apple-profile.mobileprovision"
+          KEYCHAIN_PATH="$RUNNER_TEMP/pcd-build.keychain-db"
+          printf '%s' "$CERTIFICATE" | base64 -D -o "$CERT_PATH"
+          printf '%s' "$PROFILE" | base64 -D -o "$PROFILE_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -k "$KEYCHAIN_PATH" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security list-keychains -d user -s "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security cms -D -i "$PROFILE_PATH" > "$RUNNER_TEMP/profile.plist"
+          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c "Print UUID" "$RUNNER_TEMP/profile.plist")
+          PROFILE_NAME=$(/usr/libexec/PlistBuddy -c "Print Name" "$RUNNER_TEMP/profile.plist")
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          cp "$PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
+          echo "PROFILE_NAME=$PROFILE_NAME" >> "$GITHUB_ENV"
+      - name: Archive and export IPA
+        env:
+          TEAM: \${{ secrets.APPLE_TEAM_ID }}
+          BUNDLE_ID: \${{ secrets.APPLE_BUNDLE_ID }}
+        run: |
+          set -euo pipefail
+          BUNDLE_ID="\${BUNDLE_ID:-com.starkarchitect.pixelcoastdrifter}"
+          xcodebuild \
+            -workspace ios/App/App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/PixelCoastDrifter.xcarchive" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
+            DEVELOPMENT_TEAM="$TEAM" \
+            PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
+            archive
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>method</key><string>ad-hoc</string>
+          <key>signingStyle</key><string>manual</string>
+          <key>teamID</key><string>$TEAM</string>
+          <key>provisioningProfiles</key><dict><key>$BUNDLE_ID</key><string>$PROFILE_NAME</string></dict>
+          </dict></plist>
+          EOF
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/PixelCoastDrifter.xcarchive" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
+          mkdir -p release
+          cp "$RUNNER_TEMP/export/"*.ipa release/Pixel-Coast-Drifter.ipa
+      - name: Upload installable IPA
+        uses: actions/upload-artifact@v7
+        with:
+          name: pixel-coast-drifter-ipa
+          path: release/Pixel-Coast-Drifter.ipa
+          if-no-files-found: error
+          retention-days: 14
