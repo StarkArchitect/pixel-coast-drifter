@@ -28,27 +28,27 @@ jobs:
           npx cap sync ios
       - name: Check signing configuration
         env:
-          CERTIFICATE: \${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
-          CERTIFICATE_PASSWORD: \${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          PROFILE: \${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
-          TEAM: \${{ secrets.APPLE_TEAM_ID }}
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -e
           for name in CERTIFICATE CERTIFICATE_PASSWORD PROFILE TEAM; do
-            if [ -z "\${!name}" ]; then
-              echo "::error::Missing required signing secret: \${name}. A signed, installable IPA cannot be created without Apple's certificate and matching provisioning profile."
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing required signing secret: ${name}. A signed, installable IPA cannot be created without Apple's certificate and matching provisioning profile."
               exit 1
             fi
           done
       - name: Install Apple signing assets
         env:
-          CERTIFICATE: \${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
-          CERTIFICATE_PASSWORD: \${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          PROFILE: \${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
-          KEYCHAIN_PASSWORD: \${{ secrets.APPLE_KEYCHAIN_PASSWORD }}
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
+          KEYCHAIN_PASSWORD: ${{ secrets.APPLE_KEYCHAIN_PASSWORD }}
         run: |
           set -euo pipefail
-          KEYCHAIN_PASSWORD="\${KEYCHAIN_PASSWORD:-$(openssl rand -hex 16)}"
+          KEYCHAIN_PASSWORD="${KEYCHAIN_PASSWORD:-$(openssl rand -hex 16)}"
           CERT_PATH="$RUNNER_TEMP/apple-signing.p12"
           PROFILE_PATH="$RUNNER_TEMP/apple-profile.mobileprovision"
           KEYCHAIN_PATH="$RUNNER_TEMP/pcd-build.keychain-db"
@@ -68,11 +68,11 @@ jobs:
           echo "PROFILE_NAME=$PROFILE_NAME" >> "$GITHUB_ENV"
       - name: Archive and export IPA
         env:
-          TEAM: \${{ secrets.APPLE_TEAM_ID }}
-          BUNDLE_ID: \${{ secrets.APPLE_BUNDLE_ID }}
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          BUNDLE_ID: ${{ secrets.APPLE_BUNDLE_ID }}
         run: |
           set -euo pipefail
-          BUNDLE_ID="\${BUNDLE_ID:-com.starkarchitect.pixelcoastdrifter}"
+          BUNDLE_ID="${BUNDLE_ID:-com.starkarchitect.pixelcoastdrifter}"
           xcodebuild \
             -workspace ios/App/App.xcworkspace \
             -scheme App \
