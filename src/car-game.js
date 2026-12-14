@@ -1246,6 +1246,8 @@ export async function startCarGame() {
     playerBody.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
     yaw = 0;
     speed = 0;
+    cameraOrbitYaw = 0;
+    cameraOrbitPitch = 0;
     totalDistance = 0;
     nextBestSave = 25;
     accumulator = 0;
@@ -1323,6 +1325,8 @@ export async function startCarGame() {
     playerBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
     playerBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
     yaw = Math.atan(roadSlope(z));
+    cameraOrbitYaw = 0;
+    cameraOrbitPitch = 0;
     playerBody.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);
     speed = 0;
     input.reset();
@@ -1339,14 +1343,16 @@ export async function startCarGame() {
   byId("sound-toggle").addEventListener("change", (event) => audio.setEnabled(event.target.checked));
   byId("weather-select").addEventListener("change", (event) => {
     const v = event.target.value;
-    scene.fog.density = v === "MIST" ? 0.0028 : v === "RAIN" ? 0.00205 : 0.00165;
-    skyUniforms.turbidity.value = v === "MIST" ? 11 : v === "RAIN" ? 16 : 7;
-    skyUniforms.rayleigh.value = v === "RAIN" ? 0.7 : v === "MIST" ? 1.15 : 1.8;
+    const night = timeOfDay === "NIGHT";
+    scene.fog.density = v === "MIST" ? 0.0028 : v === "RAIN" ? 0.00205 : night ? 0.00125 : timeOfDay === "GOLDEN" ? 0.00115 : 0.00085;
+    skyUniforms.turbidity.value = v === "MIST" ? 11 : v === "RAIN" ? 16 : night ? 15 : timeOfDay === "GOLDEN" ? 7.5 : 3.4;
+    skyUniforms.rayleigh.value = v === "RAIN" ? 0.7 : v === "MIST" ? 1.15 : night ? 0.45 : timeOfDay === "GOLDEN" ? 1.45 : 2.5;
     skyUniforms.mieCoefficient.value = v === "RAIN" ? 0.012 : v === "MIST" ? 0.008 : 0.0045;
-    scene.background.set(v === "MIST" ? 0x9ca99e : v === "RAIN" ? 0x52636b : 0x879a8d);
-    hemi.intensity = v === "RAIN" ? 1.0 : v === "MIST" ? 1.25 : 1.42;
-    sun.intensity = v === "RAIN" ? 1.45 : v === "MIST" ? 2.1 : 3.1;
+    scene.background.set(v === "MIST" ? 0x9ca99e : v === "RAIN" ? 0x52636b : night ? 0x101c32 : timeOfDay === "GOLDEN" ? 0xd49a70 : 0x89b4c9);
+    hemi.intensity = night ? 0.42 : v === "RAIN" ? 1.0 : v === "MIST" ? 1.25 : timeOfDay === "GOLDEN" ? 1.0 : 1.5;
+    sun.intensity = night ? 0.12 : v === "RAIN" ? 1.45 : v === "MIST" ? 2.1 : timeOfDay === "GOLDEN" ? 4.0 : 3.45;
     rainGroup.visible = v === "RAIN";
+    byId("weather-value").textContent = v + " · " + timeOfDay;
   });
 
   const rainPositions = new Float32Array(280 * 3);
