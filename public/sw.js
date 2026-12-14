@@ -1,5 +1,5 @@
 // public/sw.js - Network-first cache for Forestline Infinite Drive PWA.
-const CACHE = "forestline-static-v2";
+const CACHE = "forestline-static-v3";
 const PRELOAD = ["./", "./manifest.webmanifest", "./icon.svg"];
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(PRELOAD)).then(() => self.skipWaiting()));
