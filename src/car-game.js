@@ -16,6 +16,8 @@ const CAR_LENGTH = 4.5;
 const CAR_WIDTH = 2.05;
 
 const clamp = THREE.MathUtils.clamp;
+function safeStorageGet(key, fallback) { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } }
+function safeStorageSet(key, value) { try { localStorage.setItem(key, value); } catch {} }
 const smooth = (a, b, v) => {
   const t = clamp((v - a) / (b - a), 0, 1);
   return t * t * (3 - 2 * t);
@@ -307,7 +309,7 @@ function createCarFallback() {
       const rim = new THREE.Mesh(rimGeo, rimMat);
       rim.rotation.z = Math.PI / 2;
       wheel.add(tire, rim);
-      wheel.position.set(x, 0.04, z);
+      wheel.position.set(x, 0.43, z);
       car.add(wheel);
       wheels.push(wheel);
     }
@@ -487,7 +489,7 @@ function createInfiniteWorld(scene, physicsWorld, shared) {
       const arr = a.array;
       for (let i = 0; i < arr.length; i += 3) {
         const x = arr[i], z0 = arr[i + 2];
-        arr[i + 1] = Math.sin(x * 0.45 + shared.wind.value * 1.6) * 0.055 + Math.cos(z0 * 0.24 + shared.wind.value * 1.2) * 0.045;
+        arr[i + 2] = Math.sin(x * 0.45 + shared.wind.value * 1.6) * 0.055 + Math.cos(z0 * 0.24 + shared.wind.value * 1.2) * 0.045;
       }
       a.needsUpdate = true;
       water.geometry.computeVertexNormals();
@@ -696,14 +698,14 @@ export async function startCarGame() {
   let lastRender = 0;
   let accumulator = 0;
   let totalDistance = 0;
-  let bestDistance = Number(localStorage.getItem("forestline-best-distance") || 0);
+  let bestDistance = Number(safeStorageGet("forestline-best-distance", "0")) || 0;
   let yaw = 0;
   let speed = 0;
   let boostEnergy = 100;
   let driftTime = 0;
   let elapsed = 0;
   let cameraMode = 0;
-  let quality = localStorage.getItem("forestline-quality") || "balanced";
+  let quality = safeStorageGet("forestline-quality", "balanced") || "balanced";
   const qualityHeights = { high: 1.5, balanced: 1.25, battery: 0.95 };
   let carWheels = [];
   let waterMeshes = [];
@@ -746,7 +748,9 @@ export async function startCarGame() {
       const scale = 4.55 / Math.max(size.x, size.z);
       root.scale.setScalar(scale);
       root.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
-      root.rotation.y = Math.PI;
+      root.rotation.y = 0;
+      carWheels = [];
+      root.updateMatrixWorld(true);
       root.traverse((node) => {
         if (!node.isMesh) return;
         node.castShadow = true;
@@ -932,7 +936,7 @@ export async function startCarGame() {
   byId("quality-select").value = quality;
   byId("quality-select").addEventListener("change", (event) => {
     quality = event.target.value;
-    localStorage.setItem("forestline-quality", quality);
+    safeStorageSet("forestline-quality", quality);
     resize();
   });
   byId("sound-toggle").addEventListener("change", (event) => audio.setEnabled(event.target.checked));
@@ -1010,7 +1014,7 @@ export async function startCarGame() {
     }
     if (totalDistance > bestDistance) {
       bestDistance = totalDistance;
-      if (Math.floor(bestDistance) % 25 === 0) localStorage.setItem("forestline-best-distance", String(bestDistance));
+      if (Math.floor(bestDistance) % 25 === 0) safeStorageSet("forestline-best-distance", String(bestDistance));
     }
     audio.update(speed, driftTime > 0.06, boosting);
     renderHud();
