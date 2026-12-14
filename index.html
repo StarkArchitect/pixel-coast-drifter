@@ -79,6 +79,7 @@
       <div class="distance-card">
         <span>DISTANCE</span><strong id="distance-value">0.00 KM</strong>
         <small>BEST <b id="best-value">0.00 KM</b></small>
+        <small>DRIFT <b id="drift-value">0</b> PTS</small>
       </div>
     </section>
 
@@ -121,6 +122,9 @@
         </label>
         <label class="setting-row">WEATHER
           <select id="weather-select"><option value="CLEAR">CLEAR</option><option value="MIST">MIST</option><option value="RAIN">RAIN</option></select>
+        </label>
+        <label class="setting-row">TIME OF DAY
+          <select id="time-select"><option value="DAY">DAYLIGHT</option><option value="GOLDEN">GOLDEN HOUR</option><option value="DAWN">DAWN</option><option value="NIGHT">NIGHT DRIVE</option></select>
         </label>
         <label class="setting-row">ENGINE AUDIO
           <input id="sound-toggle" type="checkbox" checked>
