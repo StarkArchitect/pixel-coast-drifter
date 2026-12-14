@@ -1030,6 +1030,12 @@ export async function startCarGame() {
   let hudAccumulator = 0;
   let nextBestSave = 25;
   let cameraMode = 0;
+  let cameraOrbitYaw = 0;
+  let cameraOrbitPitch = 0;
+  let boostingActive = false;
+  let offroadActive = false;
+  let driftScore = Number(safeStorageGet("forestline-drift-score", "0")) || 0;
+  let driftSaveAt = Math.floor(driftScore / 100) * 100 + 100;
   let quality = safeStorageGet("forestline-quality", "balanced") || "balanced";
   const qualityHeights = { high: 1.5, balanced: 1.25, battery: 0.95 };
   let carWheels = [];
@@ -1213,6 +1219,7 @@ export async function startCarGame() {
     byId("gear-value").textContent = speed < -0.7 ? "R" : kmh < 3 ? "N" : String(Math.min(6, Math.max(1, Math.ceil(kmh / 42))));
     byId("distance-value").textContent = (totalDistance / 1000).toFixed(2) + " KM";
     byId("best-value").textContent = (bestDistance / 1000).toFixed(2) + " KM";
+    byId("drift-value").textContent = Math.floor(driftScore).toLocaleString();
     byId("boost-fill").style.width = boostEnergy + "%";
     byId("status-value").textContent = Math.abs((playerBody.translation().x - roadCenter(playerBody.translation().z)) * Math.cos(Math.atan(roadSlope(playerBody.translation().z)))) > ROAD_WIDTH * 0.51 ? "OFF ROAD" : "GRAVEL RUN";
     byId("weather-value").textContent = byId("weather-select").value;
@@ -1269,7 +1276,7 @@ export async function startCarGame() {
   });
   byId("camera-toggle").addEventListener("click", () => {
     cameraMode = (cameraMode + 1) % 3;
-    byId("camera-toggle").textContent = ["CHASE", "CLOSE", "FAR"][cameraMode];
+    byId("camera-toggle").textContent = ["CHASE", "CINEMA", "HOOD"][cameraMode];
   });
   byId("reset-car").addEventListener("click", () => {
     const p = playerBody.translation();
@@ -1323,6 +1330,7 @@ export async function startCarGame() {
     const normalZ = -Math.sin(pathYaw);
     const roadOffset = (p.x - roadX) * normalX;
     const offroad = Math.abs(roadOffset) > ROAD_WIDTH * 0.51;
+    offroadActive = offroad;
     const lateralVelocity = current.x * normalX + current.z * normalZ;
 
     if (control.throttle) {
@@ -1337,6 +1345,7 @@ export async function startCarGame() {
     }
 
     const boosting = control.boost && boostEnergy > 0 && speed > 6 && !offroad;
+    boostingActive = boosting;
     if (boosting) {
       speed += 11 * dt;
       boostEnergy = Math.max(0, boostEnergy - 24 * dt);
@@ -1347,6 +1356,11 @@ export async function startCarGame() {
     if (control.handbrake && Math.abs(speed) > 4) {
       speed *= Math.max(0, 1 - 0.9 * dt);
       driftTime = Math.min(3, driftTime + dt);
+      driftScore += Math.abs(speed) * dt * (offroad ? 4 : 8);
+      if (driftScore >= driftSaveAt) {
+        safeStorageSet("forestline-drift-score", String(Math.floor(driftScore)));
+        driftSaveAt = Math.floor(driftScore / 100) * 100 + 100;
+      }
     } else {
       driftTime = Math.max(0, driftTime - 2.8 * dt);
     }
@@ -1414,20 +1428,38 @@ export async function startCarGame() {
   }
   function updateCamera(dt) {
     const p = playerBody.translation();
-    const dist = cameraMode === 1 ? 7.4 : cameraMode === 2 ? 15.2 : 10.8;
-    const height = cameraMode === 1 ? 5.8 : cameraMode === 2 ? 7.5 : 6.0;
-    const backX = Math.sin(yaw) * dist;
-    const backZ = Math.cos(yaw) * dist;
-    cameraDesired.set(p.x - backX, p.y + height, p.z - backZ);
-    const groundAhead = terrainHeight(cameraDesired.x, cameraDesired.z);
-    cameraDesired.y = Math.max(cameraDesired.y, groundAhead + 6.0);
-    camera.position.lerp(cameraDesired, 1 - Math.exp(-5.2 * dt));
-    cameraLook.set(p.x + Math.sin(yaw) * 2.0, p.y + 0.75, p.z + Math.cos(yaw) * 5.6);
+    const forwardX = Math.sin(yaw);
+    const forwardZ = Math.cos(yaw);
+    const rightX = Math.cos(yaw);
+    const rightZ = -Math.sin(yaw);
+    const lookAhead = 8.5 + Math.min(5.5, Math.abs(speed) * 0.075);
+    if (cameraMode === 2) {
+      cameraDesired.set(p.x + forwardX * 0.92, p.y + 1.48, p.z + forwardZ * 0.92);
+      cameraLook.set(p.x + forwardX * 28, p.y + 1.2, p.z + forwardZ * 28);
+    } else {
+      const dist = cameraMode === 1 ? 14.2 : 8.9;
+      const height = cameraMode === 1 ? 4.9 : 3.35;
+      const sideOffset = cameraMode === 1 ? -1.85 : 0;
+      const orbitHeading = yaw + cameraOrbitYaw;
+      const backX = Math.sin(orbitHeading);
+      const backZ = Math.cos(orbitHeading);
+      cameraDesired.set(
+        p.x - backX * dist + rightX * sideOffset,
+        p.y + height + cameraOrbitPitch * dist,
+        p.z - backZ * dist + rightZ * sideOffset
+      );
+      const groundAhead = terrainHeight(cameraDesired.x, cameraDesired.z);
+      cameraDesired.y = Math.max(cameraDesired.y, groundAhead + (cameraMode === 1 ? 3.2 : 2.1));
+      cameraLook.set(p.x + forwardX * lookAhead, p.y + 1.08, p.z + forwardZ * lookAhead);
+    }
+    camera.position.lerp(cameraDesired, 1 - Math.exp(-(cameraMode === 2 ? 11 : 7.8) * dt));
     camera.lookAt(cameraLook);
     camera.up.copy(up);
-    const targetFov = 56 + Math.min(9, Math.abs(speed) * 0.12);
-    camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 2.6);
-    camera.updateProjectionMatrix();
+    const targetFov = cameraMode === 2 ? 72 : 58 + Math.min(10, Math.abs(speed) * 0.16);
+    if (Math.abs(camera.fov - targetFov) > 0.08) {
+      camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 3.4);
+      camera.updateProjectionMatrix();
+    }
   }
   function updateRain(dt) {
     if (!rainGroup.visible) return;
