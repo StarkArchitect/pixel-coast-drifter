@@ -491,7 +491,7 @@ function createInfiniteWorld(scene, physicsWorld, shared) {
       const arr = a.array;
       for (let i = 0; i < arr.length; i += 3) {
         const x = arr[i], z0 = water.userData.basePositions[i + 2];
-        arr[i + 2] = z0 - Math.sin(x * 0.45 + shared.wind.value * 1.6) * 0.055 - Math.cos(z0 * 0.24 + shared.wind.value * 1.2) * 0.045;
+        arr[i + 1] = Math.sin(x * 0.45 + shared.wind.value * 1.6) * 0.055 + Math.cos(z0 * 0.24 + shared.wind.value * 1.2) * 0.045;
       }
       a.needsUpdate = true;
       water.geometry.computeVertexNormals();
@@ -1002,7 +1002,7 @@ export async function startCarGame() {
     forward.set(Math.sin(yaw), 0, Math.cos(yaw));
     side.set(Math.cos(yaw), 0, -Math.sin(yaw));
     const slip = control.handbrake ? control.steer * Math.abs(speed) * 0.25 : control.steer * Math.abs(speed) * 0.025;
-    const vx = forward.x * speed + side.x * slip - curveAssist;
+    const vx = forward.x * speed + side.x * slip + curveAssist;
     const vz = forward.z * speed + side.z * slip;
     playerBody.setLinvel({ x: vx, y: current.y, z: vz }, true);
     playerBody.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);
