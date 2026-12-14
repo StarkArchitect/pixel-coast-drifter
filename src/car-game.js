@@ -7,6 +7,7 @@ import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import Stats from "three/addons/libs/stats.module.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { Sky } from "three/addons/objects/Sky.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 const FIXED_DT = 1 / 60;
 const CHUNK_LENGTH = 100;
@@ -123,6 +124,56 @@ function makeWindMaterial(material, timeUniform) {
   return material;
 }
 
+function makePineCrownGeometry() {
+  const tiers = [
+    { radius: 1.55, height: 2.65, y: 1.28, radial: 11 },
+    { radius: 1.28, height: 2.45, y: 2.12, radial: 10 },
+    { radius: 0.96, height: 2.18, y: 2.98, radial: 9 },
+    { radius: 0.65, height: 1.86, y: 3.78, radial: 8 }
+  ];
+  const pieces = tiers.map(({ radius, height, y, radial }) => {
+    const cone = new THREE.ConeGeometry(radius, height, radial, 2);
+    cone.translate(0, y, 0);
+    return cone;
+  });
+  const merged = mergeGeometries(pieces, false);
+  pieces.forEach((geometry) => geometry.dispose());
+  return merged;
+}
+
+function makeBroadleafGeometry() {
+  const lobes = [
+    [0, 2.55, 0, 1.28, 1.42, 1.2],
+    [-0.78, 2.85, 0.05, 0.92, 1.05, 0.9],
+    [0.74, 2.95, -0.12, 0.96, 1.0, 0.92],
+    [0.08, 3.7, 0.18, 0.86, 1.05, 0.86],
+    [-0.28, 2.15, 0.58, 0.8, 0.82, 0.76],
+    [0.36, 2.28, -0.55, 0.78, 0.8, 0.82]
+  ];
+  const pieces = lobes.map(([x, y, z, sx, sy, sz]) => {
+    const sphere = new THREE.IcosahedronGeometry(0.92, 1);
+    sphere.scale(sx, sy, sz);
+    sphere.translate(x, y, z);
+    return sphere;
+  });
+  const merged = mergeGeometries(pieces, false);
+  pieces.forEach((geometry) => geometry.dispose());
+  return merged;
+}
+
+function makeGrassGeometry() {
+  const pieces = [];
+  for (const angle of [0, Math.PI / 3, -Math.PI / 3]) {
+    const blade = new THREE.PlaneGeometry(0.16, 0.94, 1, 2);
+    blade.translate(0, 0.47, 0);
+    blade.rotateY(angle);
+    pieces.push(blade);
+  }
+  const merged = mergeGeometries(pieces, false);
+  pieces.forEach((geometry) => geometry.dispose());
+  return merged;
+}
+
 function makeRoadMesh(startZ, material) {
   const divisions = 52;
   const positions = [];
@@ -181,7 +232,7 @@ function makeRutMesh(startZ, material) {
 }
 
 function makeTerrain(startZ, material) {
-  const nx = 28, nz = 18;
+  const nx = 40, nz = 24;
   const positions = [], colors = [], indices = [];
   const color = new THREE.Color();
   for (let iz = 0; iz <= nz; iz++) {
@@ -217,47 +268,99 @@ function makeTerrain(startZ, material) {
 function createForestInstances(group, startZ, shared, chunkIndex) {
   const rng = seeded(48193 + chunkIndex * 7919);
   const dummy = new THREE.Object3D();
-  const treeCount = 70;
+  const treeCount = 116;
+  const grassCount = 320;
+  const bushCount = 32;
+  const rockCount = 28;
   const trunks = new THREE.InstancedMesh(shared.trunkGeo, shared.trunkMat, treeCount);
-  const crowns = new THREE.InstancedMesh(shared.crownGeo, shared.crownMat, treeCount);
-  const rocks = new THREE.InstancedMesh(shared.rockGeo, shared.rockMat, 24);
-  trunks.instanceMatrix.setUsage(THREE.StaticDrawUsage);
-  crowns.instanceMatrix.setUsage(THREE.StaticDrawUsage);
-  rocks.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+  const pines = new THREE.InstancedMesh(shared.crownGeo, shared.crownMat, treeCount);
+  const broadleaf = new THREE.InstancedMesh(shared.broadleafGeo, shared.broadleafMat, treeCount);
+  const grass = new THREE.InstancedMesh(shared.grassGeo, shared.grassMat, grassCount);
+  const bushes = new THREE.InstancedMesh(shared.bushGeo, shared.bushMat, bushCount);
+  const rocks = new THREE.InstancedMesh(shared.rockGeo, shared.rockMat, rockCount);
+  for (const mesh of [trunks, pines, broadleaf, grass, bushes, rocks]) {
+    mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+    mesh.frustumCulled = true;
+  }
+  let pineIndex = 0;
+  let broadIndex = 0;
   for (let i = 0; i < treeCount; i++) {
     const z = startZ + rng() * CHUNK_LENGTH;
     const side = rng() > 0.5 ? 1 : -1;
-    const x = roadCenter(z) + side * (8.5 + rng() * 26);
+    const x = roadCenter(z) + side * (8.8 + rng() * 34);
     const y = terrainHeight(x, z);
-    const scale = 0.78 + rng() * 1.05;
-    const rot = rng() * Math.PI * 2;
-    dummy.position.set(x, y + 1.1 * scale, z);
-    dummy.rotation.set(0, rot, 0);
-    dummy.scale.set(scale, scale, scale);
+    const scale = 0.72 + rng() * 0.92;
+    const rotation = rng() * Math.PI * 2;
+    const isBroadleaf = rng() < 0.24;
+    const trunkHeight = (isBroadleaf ? 3.0 : 3.55) * scale;
+    const trunkWidth = (0.78 + rng() * 0.36) * scale;
+    dummy.position.set(x, y + trunkHeight * 0.5, z);
+    dummy.rotation.set(0, rotation, 0);
+    dummy.scale.set(trunkWidth, trunkHeight, trunkWidth);
     dummy.updateMatrix();
     trunks.setMatrixAt(i, dummy.matrix);
-    dummy.position.set(x, y + 3.25 * scale, z);
-    dummy.scale.set(scale * (0.9 + rng() * 0.3), scale, scale * (0.9 + rng() * 0.3));
+    trunks.setColorAt(i, new THREE.Color().setHSL(0.075 + rng() * 0.035, 0.28 + rng() * 0.15, 0.22 + rng() * 0.12));
+    const crownScale = scale * (0.88 + rng() * 0.22);
+    dummy.position.set(x, y + (isBroadleaf ? 0.35 : 0.12) * scale, z);
+    dummy.rotation.set(0, rotation, 0);
+    dummy.scale.set(crownScale, crownScale, crownScale);
     dummy.updateMatrix();
-    crowns.setMatrixAt(i, dummy.matrix);
-    const tint = new THREE.Color().setHSL(0.28 + rng() * 0.08, 0.24 + rng() * 0.19, 0.25 + rng() * 0.16);
-    crowns.setColorAt(i, tint);
+    const foliageColor = isBroadleaf
+      ? new THREE.Color().setHSL(0.27 + rng() * 0.09, 0.30 + rng() * 0.19, 0.25 + rng() * 0.15)
+      : new THREE.Color().setHSL(0.285 + rng() * 0.075, 0.32 + rng() * 0.15, 0.20 + rng() * 0.13);
+    if (isBroadleaf) {
+      broadleaf.setMatrixAt(broadIndex, dummy.matrix);
+      broadleaf.setColorAt(broadIndex++, foliageColor);
+    } else {
+      pines.setMatrixAt(pineIndex, dummy.matrix);
+      pines.setColorAt(pineIndex++, foliageColor);
+    }
   }
-  for (let i = 0; i < 24; i++) {
+  pines.count = pineIndex;
+  broadleaf.count = broadIndex;
+  for (let i = 0; i < grassCount; i++) {
     const z = startZ + rng() * CHUNK_LENGTH;
     const side = rng() > 0.5 ? 1 : -1;
-    const x = roadCenter(z) + side * (5.2 + rng() * 8.5);
-    dummy.position.set(x, terrainHeight(x, z) + 0.35, z);
-    dummy.scale.set(0.35 + rng() * 1.1, 0.25 + rng() * 0.75, 0.35 + rng() * 1.2);
-    dummy.rotation.set(rng(), rng() * Math.PI, rng());
+    const x = roadCenter(z) + side * (4.2 + rng() * 15.5);
+    const y = terrainHeight(x, z) - 0.015;
+    const scale = 0.42 + rng() * 1.18;
+    dummy.position.set(x, y, z);
+    dummy.rotation.set((rng() - 0.5) * 0.18, rng() * Math.PI, (rng() - 0.5) * 0.18);
+    dummy.scale.set(scale, scale, scale);
+    dummy.updateMatrix();
+    grass.setMatrixAt(i, dummy.matrix);
+    grass.setColorAt(i, new THREE.Color().setHSL(0.25 + rng() * 0.10, 0.30 + rng() * 0.22, 0.25 + rng() * 0.17));
+  }
+  for (let i = 0; i < bushCount; i++) {
+    const z = startZ + rng() * CHUNK_LENGTH;
+    const side = rng() > 0.5 ? 1 : -1;
+    const x = roadCenter(z) + side * (5.5 + rng() * 19);
+    const y = terrainHeight(x, z);
+    const scale = 0.35 + rng() * 0.8;
+    dummy.position.set(x, y + 0.48 * scale, z);
+    dummy.rotation.set(0, rng() * Math.PI * 2, 0);
+    dummy.scale.set(scale * 1.35, scale * 0.85, scale);
+    dummy.updateMatrix();
+    bushes.setMatrixAt(i, dummy.matrix);
+    bushes.setColorAt(i, new THREE.Color().setHSL(0.27 + rng() * 0.09, 0.3, 0.19 + rng() * 0.15));
+  }
+  for (let i = 0; i < rockCount; i++) {
+    const z = startZ + rng() * CHUNK_LENGTH;
+    const side = rng() > 0.5 ? 1 : -1;
+    const x = roadCenter(z) + side * (4.8 + rng() * 10);
+    dummy.position.set(x, terrainHeight(x, z) + 0.26, z);
+    dummy.scale.set(0.28 + rng() * 0.95, 0.20 + rng() * 0.58, 0.32 + rng() * 0.9);
+    dummy.rotation.set(rng() * 0.25, rng() * Math.PI, rng() * 0.25);
     dummy.updateMatrix();
     rocks.setMatrixAt(i, dummy.matrix);
+    rocks.setColorAt(i, new THREE.Color().setHSL(0.10 + rng() * 0.04, 0.09 + rng() * 0.1, 0.31 + rng() * 0.15));
   }
-  trunks.instanceMatrix.needsUpdate = true;
-  crowns.instanceMatrix.needsUpdate = true;
-  rocks.instanceMatrix.needsUpdate = true;
-  group.add(trunks, crowns, rocks);
-  return [trunks, crowns, rocks];
+  for (const mesh of [trunks, pines, broadleaf, grass, bushes, rocks]) {
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }
+  group.add(trunks, pines, broadleaf, grass, bushes, rocks);
+  return [trunks, pines, broadleaf, grass, bushes, rocks];
 }
 
 function createWater(startZ, shared) {
@@ -349,7 +452,10 @@ function makeSharedWorld(renderer) {
   const rutMaterial = new THREE.MeshBasicMaterial({ color: 0x362a22, transparent: true, opacity: 0.34, depthWrite: false });
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x514131, roughness: 1, flatShading: true });
   const wind = { value: 0 };
-  const crownMat = makeWindMaterial(new THREE.MeshStandardMaterial({ color: 0x4e7650, roughness: 1, flatShading: true }), wind);
+  const crownMat = makeWindMaterial(new THREE.MeshStandardMaterial({ color: 0x4e7650, roughness: 0.93, flatShading: true }), wind);
+  const broadleafMat = makeWindMaterial(new THREE.MeshStandardMaterial({ color: 0x55784d, roughness: 0.96, flatShading: true }), wind);
+  const grassMat = new THREE.MeshStandardMaterial({ color: 0x66864f, roughness: 1, side: THREE.DoubleSide });
+  const bushMat = new THREE.MeshStandardMaterial({ color: 0x4c7047, roughness: 1, flatShading: true });
   const rockMat = new THREE.MeshStandardMaterial({ color: 0x6a7162, roughness: 1, flatShading: true });
   const waterTime = { value: 0 };
   const waterMat = new THREE.MeshPhysicalMaterial({ color: 0x3b8f9a, roughness: 0.12, metalness: 0.12, clearcoat: 1, clearcoatRoughness: 0.06, transparent: false });
@@ -360,9 +466,13 @@ function makeSharedWorld(renderer) {
     shader.vertexShader = shader.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\ntransformed.y += sin(position.x * 0.45 + uForestlineWaterTime * 1.6) * 0.055 + cos(position.z * 0.24 + uForestlineWaterTime * 1.2) * 0.045;");
   };
   waterMat.customProgramCacheKey = () => "forestline-analytic-water-v1";
-  const trunkGeo = new THREE.CylinderGeometry(0.16, 0.27, 2.2, 7);
-  const crownGeo = new THREE.ConeGeometry(1.65, 4.2, 7, 2);
-  const rockGeo = new THREE.DodecahedronGeometry(1, 0);
+  const trunkGeo = new THREE.CylinderGeometry(0.15, 0.25, 1, 8, 2);
+  trunkGeo.translate(0, 0.5, 0);
+  const crownGeo = makePineCrownGeometry();
+  const broadleafGeo = makeBroadleafGeometry();
+  const grassGeo = makeGrassGeometry();
+  const bushGeo = new THREE.IcosahedronGeometry(0.8, 1);
+  const rockGeo = new THREE.DodecahedronGeometry(1, 1);
   const trunkMaterial = trunkMat;
   const cloudMesh = new THREE.InstancedMesh(
     new THREE.SphereGeometry(1.3, 8, 5),
@@ -379,12 +489,13 @@ function makeSharedWorld(renderer) {
     cloudMesh.setMatrixAt(i, dummy.matrix);
   }
   return {
-    dirt, groundMaterial, roadMaterial, rutMaterial, trunkGeo, crownGeo, rockGeo,
-    trunkMat: trunkMaterial, crownMat, rockMat, waterMat, waterTime, wind, cloudMesh,
+    dirt, groundMaterial, roadMaterial, rutMaterial, trunkGeo, crownGeo, broadleafGeo, grassGeo, bushGeo, rockGeo,
+    trunkMat: trunkMaterial, crownMat, broadleafMat, grassMat, bushMat, rockMat, waterMat, waterTime, wind, cloudMesh,
+    sharedGeometries: new Set([trunkGeo, crownGeo, broadleafGeo, grassGeo, bushGeo, rockGeo, cloudMesh.geometry]),
     dispose() {
       dirt.dispose();
-      for (const obj of [groundMaterial, roadMaterial, rutMaterial, trunkMat, crownMat, rockMat, waterMat, cloudMesh.material]) obj.dispose();
-      for (const geo of [trunkGeo, crownGeo, rockGeo, cloudMesh.geometry]) geo.dispose();
+      for (const obj of [groundMaterial, roadMaterial, rutMaterial, trunkMat, crownMat, broadleafMat, grassMat, bushMat, rockMat, waterMat, cloudMesh.material]) obj.dispose();
+      for (const geo of [trunkGeo, crownGeo, broadleafGeo, grassGeo, bushGeo, rockGeo, cloudMesh.geometry]) geo.dispose();
     }
   };
 }
@@ -475,11 +586,14 @@ function createInfiniteWorld(scene, physicsWorld, shared) {
       RAPIER.ColliderDesc.trimesh(roadVertices, new Uint32Array(roadIndices)).setFriction(1.15).setRestitution(0.0),
       roadBody
     );
-    const groundBody = physicsWorld.createRigidBody(
-      RAPIER.RigidBodyDesc.fixed().setTranslation(0, -1.35, startZ + CHUNK_LENGTH / 2)
+    const terrainVertices = terrain.geometry.attributes.position.array;
+    const terrainIndices = terrain.geometry.index.array;
+    const terrainBody = physicsWorld.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    physicsWorld.createCollider(
+      RAPIER.ColliderDesc.trimesh(terrainVertices, new Uint32Array(terrainIndices)).setFriction(1.0).setRestitution(0),
+      terrainBody
     );
-    physicsWorld.createCollider(RAPIER.ColliderDesc.cuboid(150, 0.4, CHUNK_LENGTH / 2).setFriction(0.8), groundBody);
-    chunks.set(index, { group, roadBody, groundBody });
+    chunks.set(index, { group, roadBody, terrainBody });
   }
   function ensure(z) {
     const current = Math.floor(z / CHUNK_LENGTH);
@@ -489,11 +603,11 @@ function createInfiniteWorld(scene, physicsWorld, shared) {
     for (const [index, chunk] of chunks) {
       if (index < current - CHUNK_BACK - 1 || index > current + CHUNK_AHEAD + 1) {
         if (chunk.roadBody) physicsWorld.removeRigidBody(chunk.roadBody);
-        if (chunk.groundBody) physicsWorld.removeRigidBody(chunk.groundBody);
+        if (chunk.terrainBody) physicsWorld.removeRigidBody(chunk.terrainBody);
         waterMaterials.delete(index);
         scene.remove(chunk.group);
         chunk.group.traverse((node) => {
-          if (node.geometry && node.geometry !== shared.trunkGeo && node.geometry !== shared.crownGeo && node.geometry !== shared.rockGeo) node.geometry.dispose();
+          if (node.geometry && !shared.sharedGeometries.has(node.geometry)) node.geometry.dispose();
         });
         chunks.delete(index);
       }
@@ -509,9 +623,9 @@ function createInfiniteWorld(scene, physicsWorld, shared) {
   function dispose() {
     for (const chunk of chunks.values()) {
       if (chunk.roadBody) physicsWorld.removeRigidBody(chunk.roadBody);
-      if (chunk.groundBody) physicsWorld.removeRigidBody(chunk.groundBody);
+      if (chunk.terrainBody) physicsWorld.removeRigidBody(chunk.terrainBody);
       scene.remove(chunk.group);
-      chunk.group.traverse((o) => { if (o.geometry && o.geometry !== shared.trunkGeo && o.geometry !== shared.crownGeo && o.geometry !== shared.rockGeo) o.geometry.dispose(); });
+      chunk.group.traverse((o) => { if (o.geometry && !shared.sharedGeometries.has(o.geometry)) o.geometry.dispose(); });
     }
     chunks.clear();
   }
@@ -692,14 +806,14 @@ export async function startCarGame() {
   host.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x879a8d);
-  scene.fog = new THREE.FogExp2(0x9cae9d, 0.00165);
+  scene.background = new THREE.Color(0x8caec0);
+  scene.fog = new THREE.FogExp2(0xaabbb1, 0.00105);
   const sky = new Sky();
-  sky.scale.setScalar(1500);
+  sky.scale.setScalar(12000);
   const skyUniforms = sky.material.uniforms;
-  skyUniforms.turbidity.value = 7;
-  skyUniforms.rayleigh.value = 1.8;
-  skyUniforms.mieCoefficient.value = 0.0045;
+  skyUniforms.turbidity.value = 4.2;
+  skyUniforms.rayleigh.value = 2.35;
+  skyUniforms.mieCoefficient.value = 0.0022;
   skyUniforms.mieDirectionalG.value = 0.82;
   scene.add(sky);
   const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.1, 1700);
@@ -794,7 +908,7 @@ export async function startCarGame() {
       disposeObject(currentCar.root);
     }
     const fallback = createCarFallback();
-    currentCar = fallback;
+    currentCar = { ...fallback, headingOffset: Math.PI };
     carRoot.add(fallback.root);
     carWheels = fallback.wheels;
   }
@@ -831,7 +945,7 @@ export async function startCarGame() {
         carRoot.remove(currentCar.root);
         disposeObject(currentCar.root);
       }
-      currentCar = { root, gltf, imported: true };
+      currentCar = { root, gltf, imported: true, headingOffset: 0 };
       carRoot.add(root);
       setStatus("PORSCHE 911 READY · " + file.name);
       byId("car-chip").textContent = "PORSCHE LOADED";
@@ -846,9 +960,9 @@ export async function startCarGame() {
       const center = new THREE.Vector3();
       bounds.getSize(size);
       bounds.getCenter(center);
-      importedMapScale = 300 / Math.max(size.x, size.z);
+      importedMapScale = Math.min(220 / Math.max(size.x, size.z), 0.55);
       root.scale.setScalar(importedMapScale);
-      root.position.set(-center.x * importedMapScale, -bounds.min.y * importedMapScale - 0.22, 125 - center.z * importedMapScale);
+      root.position.set(190 - center.x * importedMapScale, -bounds.min.y * importedMapScale - 0.22, 600 - center.z * importedMapScale);
       root.updateMatrixWorld(true);
       root.traverse((node) => {
         if (node.isMesh) {
@@ -1108,7 +1222,7 @@ export async function startCarGame() {
     const p = playerBody.translation();
     const rot = playerBody.rotation();
     carRoot.position.set(p.x, p.y - 0.43, p.z);
-    carRoot.rotation.y = yaw + Math.PI;
+    carRoot.rotation.y = yaw + (currentCar?.headingOffset ?? Math.PI);
     carRoot.rotation.z = driftTime > 0.02 ? -input.read().steer * 0.045 : 0;
     const wheelSpin = speed * dt / 0.43;
     for (const wheel of carWheels) {
@@ -1117,13 +1231,15 @@ export async function startCarGame() {
   }
   function updateCamera(dt) {
     const p = playerBody.translation();
-    const dist = cameraMode === 1 ? 7.4 : cameraMode === 2 ? 16.5 : 11.7;
-    const height = cameraMode === 1 ? 3.25 : cameraMode === 2 ? 8.2 : 5.3;
+    const dist = cameraMode === 1 ? 6.8 : cameraMode === 2 ? 15.2 : 9.7;
+    const height = cameraMode === 1 ? 3.0 : cameraMode === 2 ? 7.2 : 4.35;
     const backX = Math.sin(yaw) * dist;
     const backZ = Math.cos(yaw) * dist;
     cameraDesired.set(p.x - backX, p.y + height, p.z - backZ);
-    camera.position.lerp(cameraDesired, 1 - Math.exp(-4.6 * dt));
-    cameraLook.set(p.x + Math.sin(yaw) * 3.7, p.y + 0.9, p.z + Math.cos(yaw) * 8.2);
+    const groundAhead = terrainHeight(cameraDesired.x, cameraDesired.z);
+    cameraDesired.y = Math.max(cameraDesired.y, groundAhead + 3.4);
+    camera.position.lerp(cameraDesired, 1 - Math.exp(-5.2 * dt));
+    cameraLook.set(p.x + Math.sin(yaw) * 2.0, p.y + 0.75, p.z + Math.cos(yaw) * 5.6);
     camera.lookAt(cameraLook);
     camera.up.copy(up);
     const targetFov = 56 + Math.min(9, Math.abs(speed) * 0.12);
