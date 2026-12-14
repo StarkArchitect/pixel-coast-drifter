@@ -361,10 +361,12 @@ function makeTerrain(startZ, material) {
 function createForestInstances(group, startZ, shared, chunkIndex) {
   const rng = seeded(48193 + chunkIndex * 7919);
   const dummy = new THREE.Object3D();
-  const treeCount = 116;
-  const grassCount = 320;
-  const bushCount = 32;
-  const rockCount = 28;
+  const treeCount = 142;
+  const grassCount = 260;
+  const bushCount = 42;
+  const rockCount = 24;
+  const hillCount = 12;
+  const postCount = 14;
   const trunks = new THREE.InstancedMesh(shared.trunkGeo, shared.trunkMat, treeCount);
   const pines = new THREE.InstancedMesh(shared.crownGeo, shared.crownMat, treeCount);
   const broadleaf = new THREE.InstancedMesh(shared.broadleafGeo, shared.broadleafMat, treeCount);
@@ -372,7 +374,9 @@ function createForestInstances(group, startZ, shared, chunkIndex) {
   const bushes = new THREE.InstancedMesh(shared.bushGeo, shared.bushMat, bushCount);
   const rocks = new THREE.InstancedMesh(shared.rockGeo, shared.rockMat, rockCount);
   const treeShadows = new THREE.InstancedMesh(shared.shadowGeo, shared.shadowMat, treeCount);
-  for (const mesh of [trunks, pines, broadleaf, grass, bushes, rocks, treeShadows]) {
+  const hills = new THREE.InstancedMesh(shared.hillGeo, shared.hillMat, hillCount);
+  const roadsidePosts = new THREE.InstancedMesh(shared.postGeo, shared.postMat, postCount);
+  for (const mesh of [trunks, pines, broadleaf, grass, bushes, rocks, treeShadows, hills, roadsidePosts]) {
     mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
     mesh.frustumCulled = true;
   }
@@ -381,11 +385,11 @@ function createForestInstances(group, startZ, shared, chunkIndex) {
   for (let i = 0; i < treeCount; i++) {
     const z = startZ + rng() * CHUNK_LENGTH;
     const side = rng() > 0.5 ? 1 : -1;
-    const x = roadCenter(z) + side * (8.8 + rng() * 34);
+    const x = roadCenter(z) + side * (9.3 + rng() * 28);
     const y = terrainHeight(x, z);
     const scale = 0.72 + rng() * 0.92;
     const rotation = rng() * Math.PI * 2;
-    const isBroadleaf = rng() < 0.24;
+    const isBroadleaf = rng() < 0.30;
     const trunkHeight = (isBroadleaf ? 3.0 : 3.55) * scale;
     const trunkWidth = (0.78 + rng() * 0.36) * scale;
     dummy.position.set(x, y, z);
@@ -421,7 +425,7 @@ function createForestInstances(group, startZ, shared, chunkIndex) {
   for (let i = 0; i < grassCount; i++) {
     const z = startZ + rng() * CHUNK_LENGTH;
     const side = rng() > 0.5 ? 1 : -1;
-    const x = roadCenter(z) + side * (4.2 + rng() * 15.5);
+    const x = roadCenter(z) + side * (5.4 + rng() * 13.5);
     const y = terrainHeight(x, z) - 0.015;
     const scale = 0.42 + rng() * 1.18;
     dummy.position.set(x, y, z);
@@ -455,12 +459,36 @@ function createForestInstances(group, startZ, shared, chunkIndex) {
     rocks.setMatrixAt(i, dummy.matrix);
     rocks.setColorAt(i, new THREE.Color().setHSL(0.10 + rng() * 0.04, 0.09 + rng() * 0.1, 0.31 + rng() * 0.15));
   }
-  for (const mesh of [trunks, pines, broadleaf, grass, bushes, rocks, treeShadows]) {
+  for (let i = 0; i < hillCount; i++) {
+    const z = startZ + rng() * CHUNK_LENGTH;
+    const side = rng() > 0.5 ? 1 : -1;
+    const x = roadCenter(z) + side * (50 + rng() * 72);
+    const height = 7 + rng() * 12;
+    dummy.position.set(x, terrainHeight(x, z) + height * 0.38, z);
+    dummy.scale.set(14 + rng() * 26, height, 15 + rng() * 28);
+    dummy.rotation.set(0, rng() * Math.PI * 2, 0);
+    dummy.updateMatrix();
+    hills.setMatrixAt(i, dummy.matrix);
+    hills.setColorAt(i, new THREE.Color().setHSL(0.27 + rng() * 0.06, 0.24 + rng() * 0.12, 0.20 + rng() * 0.10));
+  }
+  for (let i = 0; i < postCount; i++) {
+    const side = i < postCount / 2 ? -1 : 1;
+    const index = i % (postCount / 2);
+    const z = startZ + 7 + index * 14;
+    const x = roadCenter(z) + side * (ROAD_WIDTH * 0.5 + 1.35);
+    dummy.position.set(x, terrainHeight(x, z) + 0.42, z);
+    dummy.rotation.set(0, -Math.atan(roadSlope(z)), 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    roadsidePosts.setMatrixAt(i, dummy.matrix);
+    roadsidePosts.setColorAt(i, new THREE.Color().setHSL(0.10, 0.16, 0.76));
+  }
+  for (const mesh of [trunks, pines, broadleaf, grass, bushes, rocks, treeShadows, hills, roadsidePosts]) {
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   }
-  group.add(treeShadows, trunks, pines, broadleaf, grass, bushes, rocks);
-  return [treeShadows, trunks, pines, broadleaf, grass, bushes, rocks];
+  group.add(hills, treeShadows, trunks, pines, broadleaf, grass, bushes, rocks, roadsidePosts);
+  return [hills, treeShadows, trunks, pines, broadleaf, grass, bushes, rocks, roadsidePosts];
 }
 
 function createWater(startZ, shared) {
@@ -578,6 +606,10 @@ function makeSharedWorld(renderer) {
   const grassGeo = makeGrassGeometry();
   const bushGeo = new THREE.IcosahedronGeometry(0.8, 1);
   const rockGeo = new THREE.DodecahedronGeometry(1, 1);
+  const hillGeo = new THREE.IcosahedronGeometry(1, 2);
+  const hillMat = new THREE.MeshStandardMaterial({ color: 0x4d6248, roughness: 1, flatShading: true });
+  const postGeo = new THREE.BoxGeometry(0.13, 0.84, 0.13);
+  const postMat = new THREE.MeshStandardMaterial({ color: 0xe5dfcb, roughness: 0.7, metalness: 0.05 });
   const shadowGeo = new THREE.CircleGeometry(1, 16);
   const shadowTexture = makeTreeShadowTexture();
   const shadowMat = new THREE.MeshBasicMaterial({
@@ -606,13 +638,14 @@ function makeSharedWorld(renderer) {
     cloudMesh.setMatrixAt(i, dummy.matrix);
   }
   return {
-    dirt, groundMaterial, roadMaterial, rutMaterial, trunkGeo, crownGeo, broadleafGeo, grassGeo, bushGeo, rockGeo, shadowGeo, shadowTexture, shadowMat,
-    trunkMat: trunkMaterial, crownMat, broadleafMat, grassMat, bushMat, rockMat, waterMat, waterTime, wind, cloudMesh,
-    sharedGeometries: new Set([trunkGeo, crownGeo, broadleafGeo, grassGeo, bushGeo, rockGeo, shadowGeo, cloudMesh.geometry]),
+    dirt, dirtBump, groundMaterial, roadMaterial, shoulderMaterial, rutMaterial, trunkGeo, crownGeo, broadleafGeo, grassGeo, bushGeo, rockGeo, hillGeo, postGeo, shadowGeo, shadowTexture, shadowMat,
+    trunkMat: trunkMaterial, crownMat, broadleafMat, grassMat, bushMat, rockMat, hillMat, postMat, waterMat, waterTime, wind, cloudMesh,
+    sharedGeometries: new Set([trunkGeo, crownGeo, broadleafGeo, grassGeo, bushGeo, rockGeo, hillGeo, postGeo, shadowGeo, cloudMesh.geometry]),
     dispose() {
       dirt.dispose();
-      for (const obj of [groundMaterial, roadMaterial, rutMaterial, trunkMat, crownMat, broadleafMat, grassMat, bushMat, rockMat, waterMat, shadowMat, cloudMesh.material]) obj.dispose();
-      for (const geo of [trunkGeo, crownGeo, broadleafGeo, grassGeo, bushGeo, rockGeo, shadowGeo, cloudMesh.geometry]) geo.dispose();
+      dirtBump.dispose();
+      for (const obj of [groundMaterial, roadMaterial, shoulderMaterial, rutMaterial, trunkMat, crownMat, broadleafMat, grassMat, bushMat, rockMat, hillMat, postMat, waterMat, shadowMat, cloudMesh.material]) obj.dispose();
+      for (const geo of [trunkGeo, crownGeo, broadleafGeo, grassGeo, bushGeo, rockGeo, hillGeo, postGeo, shadowGeo, cloudMesh.geometry]) geo.dispose();
       shadowTexture.dispose();
     }
   };
