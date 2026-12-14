@@ -70,6 +70,22 @@ function disposeObject(root) {
   for (const geo of geometries) geo.dispose();
 }
 
+function makeTreeShadowTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 128;
+  const ctx = canvas.getContext("2d");
+  const gradient = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+  gradient.addColorStop(0, "rgba(9, 16, 10, 0.46)");
+  gradient.addColorStop(0.38, "rgba(12, 18, 11, 0.27)");
+  gradient.addColorStop(0.72, "rgba(12, 18, 11, 0.08)");
+  gradient.addColorStop(1, "rgba(12, 18, 11, 0)");
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 128, 128);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
 function makeDirtTexture() {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 512;
@@ -278,7 +294,8 @@ function createForestInstances(group, startZ, shared, chunkIndex) {
   const grass = new THREE.InstancedMesh(shared.grassGeo, shared.grassMat, grassCount);
   const bushes = new THREE.InstancedMesh(shared.bushGeo, shared.bushMat, bushCount);
   const rocks = new THREE.InstancedMesh(shared.rockGeo, shared.rockMat, rockCount);
-  for (const mesh of [trunks, pines, broadleaf, grass, bushes, rocks]) {
+  const treeShadows = new THREE.InstancedMesh(shared.shadowGeo, shared.shadowMat, treeCount);
+  for (const mesh of [trunks, pines, broadleaf, grass, bushes, rocks, treeShadows]) {
     mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
     mesh.frustumCulled = true;
   }
@@ -301,7 +318,7 @@ function createForestInstances(group, startZ, shared, chunkIndex) {
     trunks.setMatrixAt(i, dummy.matrix);
     trunks.setColorAt(i, new THREE.Color().setHSL(0.075 + rng() * 0.035, 0.28 + rng() * 0.15, 0.22 + rng() * 0.12));
     const crownScale = scale * (0.88 + rng() * 0.22);
-    dummy.position.set(x, y + (isBroadleaf ? 0.35 : 0.12) * scale, z);
+    dummy.position.set(x, y + (isBroadleaf ? 0.35 : 3.58) * scale, z);
     dummy.rotation.set(0, rotation, 0);
     dummy.scale.set(crownScale, crownScale, crownScale);
     dummy.updateMatrix();
@@ -315,6 +332,12 @@ function createForestInstances(group, startZ, shared, chunkIndex) {
       pines.setMatrixAt(pineIndex, dummy.matrix);
       pines.setColorAt(pineIndex++, foliageColor);
     }
+    dummy.position.set(x, y + 0.012, z);
+    dummy.rotation.set(-Math.PI / 2, 0, rotation);
+    const shadowScale = (isBroadleaf ? 2.65 : 2.05) * scale;
+    dummy.scale.set(shadowScale, shadowScale * (0.72 + rng() * 0.2), 1);
+    dummy.updateMatrix();
+    treeShadows.setMatrixAt(i, dummy.matrix);
   }
   pines.count = pineIndex;
   broadleaf.count = broadIndex;
@@ -355,12 +378,12 @@ function createForestInstances(group, startZ, shared, chunkIndex) {
     rocks.setMatrixAt(i, dummy.matrix);
     rocks.setColorAt(i, new THREE.Color().setHSL(0.10 + rng() * 0.04, 0.09 + rng() * 0.1, 0.31 + rng() * 0.15));
   }
-  for (const mesh of [trunks, pines, broadleaf, grass, bushes, rocks]) {
+  for (const mesh of [trunks, pines, broadleaf, grass, bushes, rocks, treeShadows]) {
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   }
-  group.add(trunks, pines, broadleaf, grass, bushes, rocks);
-  return [trunks, pines, broadleaf, grass, bushes, rocks];
+  group.add(treeShadows, trunks, pines, broadleaf, grass, bushes, rocks);
+  return [treeShadows, trunks, pines, broadleaf, grass, bushes, rocks];
 }
 
 function createWater(startZ, shared) {
@@ -473,6 +496,18 @@ function makeSharedWorld(renderer) {
   const grassGeo = makeGrassGeometry();
   const bushGeo = new THREE.IcosahedronGeometry(0.8, 1);
   const rockGeo = new THREE.DodecahedronGeometry(1, 1);
+  const shadowGeo = new THREE.CircleGeometry(1, 16);
+  const shadowTexture = makeTreeShadowTexture();
+  const shadowMat = new THREE.MeshBasicMaterial({
+    map: shadowTexture,
+    color: 0x52634b,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -1
+  });
   const trunkMaterial = trunkMat;
   const cloudMesh = new THREE.InstancedMesh(
     new THREE.SphereGeometry(1.3, 8, 5),
@@ -489,13 +524,14 @@ function makeSharedWorld(renderer) {
     cloudMesh.setMatrixAt(i, dummy.matrix);
   }
   return {
-    dirt, groundMaterial, roadMaterial, rutMaterial, trunkGeo, crownGeo, broadleafGeo, grassGeo, bushGeo, rockGeo,
+    dirt, groundMaterial, roadMaterial, rutMaterial, trunkGeo, crownGeo, broadleafGeo, grassGeo, bushGeo, rockGeo, shadowGeo, shadowTexture, shadowMat,
     trunkMat: trunkMaterial, crownMat, broadleafMat, grassMat, bushMat, rockMat, waterMat, waterTime, wind, cloudMesh,
-    sharedGeometries: new Set([trunkGeo, crownGeo, broadleafGeo, grassGeo, bushGeo, rockGeo, cloudMesh.geometry]),
+    sharedGeometries: new Set([trunkGeo, crownGeo, broadleafGeo, grassGeo, bushGeo, rockGeo, shadowGeo, cloudMesh.geometry]),
     dispose() {
       dirt.dispose();
-      for (const obj of [groundMaterial, roadMaterial, rutMaterial, trunkMat, crownMat, broadleafMat, grassMat, bushMat, rockMat, waterMat, cloudMesh.material]) obj.dispose();
-      for (const geo of [trunkGeo, crownGeo, broadleafGeo, grassGeo, bushGeo, rockGeo, cloudMesh.geometry]) geo.dispose();
+      for (const obj of [groundMaterial, roadMaterial, rutMaterial, trunkMat, crownMat, broadleafMat, grassMat, bushMat, rockMat, waterMat, shadowMat, cloudMesh.material]) obj.dispose();
+      for (const geo of [trunkGeo, crownGeo, broadleafGeo, grassGeo, bushGeo, rockGeo, shadowGeo, cloudMesh.geometry]) geo.dispose();
+      shadowTexture.dispose();
     }
   };
 }
