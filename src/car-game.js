@@ -1058,7 +1058,7 @@ export async function startCarGame() {
     byId("distance-value").textContent = (totalDistance / 1000).toFixed(2) + " KM";
     byId("best-value").textContent = (bestDistance / 1000).toFixed(2) + " KM";
     byId("boost-fill").style.width = boostEnergy + "%";
-    byId("status-value").textContent = Math.abs(playerBody.translation().x - roadCenter(playerBody.translation().z)) > ROAD_WIDTH * 0.65 ? "OFF ROAD" : "GRAVEL RUN";
+    byId("status-value").textContent = Math.abs((playerBody.translation().x - roadCenter(playerBody.translation().z)) * Math.cos(Math.atan(roadSlope(playerBody.translation().z)))) > ROAD_WIDTH * 0.51 ? "OFF ROAD" : "GRAVEL RUN";
     byId("weather-value").textContent = byId("weather-select").value;
   }
   function setDriving(active) {
@@ -1160,51 +1160,78 @@ export async function startCarGame() {
   function updatePhysics(dt) {
     const control = input.read();
     const p = playerBody.translation();
-    const roadX = roadCenter(p.z);
-    const roadOffset = p.x - roadX;
-    const offroad = Math.abs(roadOffset) > ROAD_WIDTH * 0.55;
-    const grip = offroad ? 0.4 : 1;
     const current = playerBody.linvel();
+    const roadX = roadCenter(p.z);
+    const pathYaw = Math.atan(roadSlope(p.z));
+    const normalX = Math.cos(pathYaw);
+    const normalZ = -Math.sin(pathYaw);
+    const roadOffset = (p.x - roadX) * normalX;
+    const offroad = Math.abs(roadOffset) > ROAD_WIDTH * 0.51;
+    const lateralVelocity = current.x * normalX + current.z * normalZ;
+
     if (control.throttle) {
-      if (speed < 0) speed = Math.min(0, speed + 17 * dt);
-      else speed += (offroad ? 7 : 13.5) * dt;
+      if (speed < -0.5) speed = Math.min(0, speed + 18 * dt);
+      else speed += (offroad ? 4.8 : 10.2) * dt;
     } else if (control.brake) {
-      if (speed > 1.2) speed -= 27 * dt;
-      else speed -= 8.5 * dt;
+      if (speed > 1.1) speed = Math.max(0, speed - 29 * dt);
+      else speed -= 8.2 * dt;
     } else {
-      speed *= Math.max(0, 1 - (offroad ? 1.55 : 0.58) * dt);
+      const rollingDrag = offroad ? 2.4 : 0.72;
+      speed *= Math.max(0, 1 - rollingDrag * dt);
     }
-    const boosting = control.boost && boostEnergy > 0 && speed > 6;
+
+    const boosting = control.boost && boostEnergy > 0 && speed > 6 && !offroad;
     if (boosting) {
-      speed += 18 * dt;
-      boostEnergy = Math.max(0, boostEnergy - 26 * dt);
-    } else boostEnergy = Math.min(100, boostEnergy + 7.5 * dt);
+      speed += 11 * dt;
+      boostEnergy = Math.max(0, boostEnergy - 24 * dt);
+    } else {
+      boostEnergy = Math.min(100, boostEnergy + 8 * dt);
+    }
+
     if (control.handbrake && Math.abs(speed) > 4) {
-      speed *= Math.max(0, 1 - 0.75 * dt);
-      driftTime += dt;
-    } else driftTime = Math.max(0, driftTime - 2.5 * dt);
-    speed = clamp(speed, -10, 65);
-    const turnRate = control.handbrake ? 1.95 : 1.25;
-    const steerAmount = clamp(Math.abs(speed) / 10, 0.2, 1.3);
-    yaw += control.steer * turnRate * steerAmount * dt * (speed < 0 ? -1 : 1);
-    const targetPathYaw = Math.atan(roadSlope(p.z));
-    const curveAssist = clamp((roadX - p.x) * 0.018, -0.22, 0.22);
-    const blend = offroad ? 0.008 : 0.022;
-    yaw += (targetPathYaw - yaw) * blend;
+      speed *= Math.max(0, 1 - 0.9 * dt);
+      driftTime = Math.min(3, driftTime + dt);
+    } else {
+      driftTime = Math.max(0, driftTime - 2.8 * dt);
+    }
+    speed = clamp(speed, -9, 58);
+
+    const reverseSign = speed < -0.5 ? -1 : 1;
+    const steeringBias = control.steer * reverseSign * (control.handbrake ? 0.52 : 0.34);
+    const recoveryBias = offroad ? control.steer * reverseSign * 0.12 : steeringBias;
+    const targetYaw = pathYaw + recoveryBias;
+    const yawError = THREE.MathUtils.euclideanModulo(targetYaw - yaw + Math.PI, Math.PI * 2) - Math.PI;
+    const yawResponse = offroad ? 5.6 : control.handbrake ? 3.2 : 4.6;
+    yaw += yawError * (1 - Math.exp(-yawResponse * dt));
+
     forward.set(Math.sin(yaw), 0, Math.cos(yaw));
     side.set(Math.cos(yaw), 0, -Math.sin(yaw));
-    const slip = (control.handbrake ? control.steer * Math.abs(speed) * 0.25 : control.steer * Math.abs(speed) * 0.025) * grip;
-    const vx = forward.x * speed + side.x * slip + curveAssist;
-    const vz = forward.z * speed + side.z * slip;
+
+    const correctionGain = offroad ? 2.35 : 1.2;
+    const dampingGain = offroad ? 2.15 : 1.35;
+    const lateralCorrection = clamp(
+      -roadOffset * correctionGain - lateralVelocity * dampingGain,
+      -14,
+      14
+    );
+    const grip = offroad ? 0.48 : 1;
+    const slip = (control.handbrake
+      ? control.steer * Math.abs(speed) * 0.19
+      : control.steer * Math.abs(speed) * 0.012) * grip;
+
+    const vx = forward.x * speed + normalX * lateralCorrection + side.x * slip;
+    const vz = forward.z * speed + normalZ * lateralCorrection + side.z * slip;
     playerBody.setLinvel({ x: vx, y: current.y, z: vz }, true);
     playerBody.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);
+
     physicsWorld.step();
     const now = playerBody.translation();
-    const deltaZ = Math.max(0, now.z - p.z);
     totalDistance += Math.abs(speed) * dt;
-    if (Math.abs(now.x - roadCenter(now.z)) > 76 || now.y < -4) {
+    const afterOffset = (now.x - roadCenter(now.z)) * Math.cos(Math.atan(roadSlope(now.z)));
+    if (Math.abs(afterOffset) > 58 || now.y < -2.5) {
       playerBody.setTranslation({ x: roadCenter(now.z), y: roadHeight(now.z) + 0.43, z: now.z }, true);
       playerBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      playerBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
       speed = 0;
       yaw = Math.atan(roadSlope(now.z));
     }
