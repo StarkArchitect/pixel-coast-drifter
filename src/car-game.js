@@ -577,42 +577,54 @@ function createInput() {
     state.steer = clamp((event.clientX - rect.left - rect.width / 2) / max, -1, 1);
     knob.style.transform = "translate(" + (state.steer * max) + "px,0)";
   }
-  stick.addEventListener("pointerdown", (event) => {
+  const onStickPointerDown = (event) => {
     event.preventDefault();
     stickId = event.pointerId;
     stick.setPointerCapture(event.pointerId);
     moveStick(event);
-  });
-  stick.addEventListener("pointermove", moveStick);
+  };
   const releaseStick = (event) => {
     if (event.pointerId === stickId) { stickId = null; resetSteer(); }
   };
+  stick.addEventListener("pointerdown", onStickPointerDown);
+  stick.addEventListener("pointermove", moveStick);
   stick.addEventListener("pointerup", releaseStick);
   stick.addEventListener("pointercancel", releaseStick);
+  stick.addEventListener("lostpointercapture", releaseStick);
+
+  const touchBindings = [];
   touchButtons.forEach((button) => {
     const action = button.dataset.control;
-    button.addEventListener("pointerdown", (event) => {
+    const onPointerDown = (event) => {
       event.preventDefault();
       button.setPointerCapture(event.pointerId);
       pointers.set(event.pointerId, action);
       button.classList.add("active");
-    });
+    };
     const release = (event) => {
       const key = pointers.get(event.pointerId);
       if (!key) return;
       pointers.delete(event.pointerId);
       if (![...pointers.values()].includes(key)) button.classList.remove("active");
     };
+    button.addEventListener("pointerdown", onPointerDown);
     button.addEventListener("pointerup", release);
     button.addEventListener("pointercancel", release);
     button.addEventListener("lostpointercapture", release);
+    touchBindings.push({ button, onPointerDown, release });
   });
-  window.addEventListener("keydown", (event) => {
+  const onKeyDown = (event) => {
     const key = event.key.toLowerCase();
     if (["arrowup","arrowdown","arrowleft","arrowright"," "].includes(key)) event.preventDefault();
     keys.add(key);
-  });
-  window.addEventListener("keyup", (event) => keys.delete(event.key.toLowerCase()));
+  };
+  const onKeyUp = (event) => keys.delete(event.key.toLowerCase());
+  const onWindowBlur = () => reset();
+  const onDocumentVisibility = () => { if (document.hidden) reset(); };
+  window.addEventListener("keydown", onKeyDown);
+  window.addEventListener("keyup", onKeyUp);
+  window.addEventListener("blur", onWindowBlur);
+  document.addEventListener("visibilitychange", onDocumentVisibility);
   function read() {
     state.throttle = (pointersHas("gas") || keys.has("w") || keys.has("arrowup")) ? 1 : 0;
     state.brake = pointersHas("brake") || keys.has("s") || keys.has("arrowdown");
@@ -641,6 +653,21 @@ function createInput() {
   }
   function dispose() {
     reset();
+    stick.removeEventListener("pointerdown", onStickPointerDown);
+    stick.removeEventListener("pointermove", moveStick);
+    stick.removeEventListener("pointerup", releaseStick);
+    stick.removeEventListener("pointercancel", releaseStick);
+    stick.removeEventListener("lostpointercapture", releaseStick);
+    touchBindings.forEach(({ button, onPointerDown, release }) => {
+      button.removeEventListener("pointerdown", onPointerDown);
+      button.removeEventListener("pointerup", release);
+      button.removeEventListener("pointercancel", release);
+      button.removeEventListener("lostpointercapture", release);
+    });
+    window.removeEventListener("keydown", onKeyDown);
+    window.removeEventListener("keyup", onKeyUp);
+    window.removeEventListener("blur", onWindowBlur);
+    document.removeEventListener("visibilitychange", onDocumentVisibility);
   }
   return { read, reset, dispose };
 }
@@ -933,6 +960,7 @@ export async function startCarGame() {
   byId("pause-drive").addEventListener("click", () => {
     if (!started) return;
     paused = true;
+    input.reset();
     pauseScreen.classList.remove("is-hidden");
     controls.classList.add("is-hidden");
     byId("bottom-tools").classList.add("is-hidden");
@@ -953,6 +981,7 @@ export async function startCarGame() {
   });
   byId("open-settings").addEventListener("click", () => {
     paused = true;
+    input.reset();
     settingsScreen.classList.remove("is-hidden");
   });
   byId("settings-done").addEventListener("click", () => {
