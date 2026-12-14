@@ -610,8 +610,44 @@ function buildImportedWheelRig(root) {
       steeringPivot,
       rollingPivot,
       front: cluster.center.z > 0,
-      radius: THREE.MathUtils.clamp(cluster.radius, 0.25, 0.62)
+      radius: THREE.MathUtils.clamp(cluster.radius, 0.25, 0.62),
+      steerSign: 1
     });
+  }
+  if (rigs.length < 4) {
+    for (const candidate of candidates) candidate.node.visible = false;
+    return createReplacementWheelRig(root);
+  }
+  return rigs;
+}
+
+function createReplacementWheelRig(root) {
+  const tireGeo = new THREE.CylinderGeometry(0.37, 0.37, 0.27, 28, 1);
+  tireGeo.rotateZ(Math.PI / 2);
+  const rimGeo = new THREE.CylinderGeometry(0.235, 0.235, 0.285, 24, 1);
+  rimGeo.rotateZ(Math.PI / 2);
+  const hubGeo = new THREE.CylinderGeometry(0.075, 0.075, 0.30, 16, 1);
+  hubGeo.rotateZ(Math.PI / 2);
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x101315, roughness: 0.94 });
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0x9da7a6, metalness: 0.88, roughness: 0.22 });
+  const hubMat = new THREE.MeshStandardMaterial({ color: 0x252b2e, metalness: 0.75, roughness: 0.25 });
+  const rigs = [];
+  for (const x of [-0.88, 0.88]) {
+    for (const z of [-1.34, 1.34]) {
+      const steeringPivot = new THREE.Group();
+      steeringPivot.position.set(x, 0.39, z);
+      root.add(steeringPivot);
+      const rollingPivot = new THREE.Group();
+      steeringPivot.add(rollingPivot);
+      const tire = new THREE.Mesh(tireGeo, tireMat);
+      const rim = new THREE.Mesh(rimGeo, rimMat);
+      const hub = new THREE.Mesh(hubGeo, hubMat);
+      rollingPivot.add(tire, rim, hub);
+      rigs.push({
+        steeringPivot, rollingPivot, front: z > 0,
+        steerSign: 1, radius: 0.37
+      });
+    }
   }
   return rigs;
 }
@@ -1166,6 +1202,7 @@ export async function startCarGame() {
       steeringPivot: wheel,
       rollingPivot: wheel,
       front: Boolean(wheel.userData.front),
+      steerSign: -1,
       radius: 0.43
     }));
   }
@@ -1301,8 +1338,8 @@ export async function startCarGame() {
     playerBody.setTranslation({ x: roadCenter(0), y, z: 0 }, true);
     playerBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
     playerBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
-    playerBody.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
-    yaw = 0;
+    yaw = Math.atan(roadSlope(0));
+    playerBody.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);
     speed = 0;
     cameraOrbitYaw = 0;
     cameraOrbitPitch = 0;
@@ -1598,7 +1635,7 @@ export async function startCarGame() {
     carRoot.rotation.z = driftTime > 0.02 ? -steerInput * 0.028 : 0;
     for (const wheel of carWheels) {
       if (!wheel?.steeringPivot || !wheel?.rollingPivot) continue;
-      wheel.steeringPivot.rotation.y = wheel.front ? visualSteer : 0;
+      wheel.steeringPivot.rotation.y = wheel.front ? visualSteer * (wheel.steerSign || 1) : 0;
       wheel.rollingPivot.rotation.x += speed * dt / (wheel.radius || 0.43);
     }
   }
