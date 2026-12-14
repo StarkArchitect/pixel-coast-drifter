@@ -561,6 +561,60 @@ function createCarFallback() {
   return { root: car, wheels };
 }
 
+function buildImportedWheelRig(root) {
+  root.updateMatrixWorld(true);
+  const candidates = [];
+  root.traverse((node) => {
+    if (!node.isMesh || !node.geometry) return;
+    const bounds = new THREE.Box3().setFromObject(node);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    bounds.getSize(size);
+    bounds.getCenter(center);
+    // The Porsche model is +Z-forward. Its four wheels have a narrow axle axis (X)
+    // and near-circular Y/Z bounds; reject body panels and mirrors.
+    const wheelLike =
+      size.x > 0.12 && size.x < 0.62 &&
+      size.y > 0.42 && size.z > 0.42 &&
+      Math.abs(center.x) > 0.56 &&
+      center.y > 0.12 && center.y < 1.25 &&
+      Math.abs(center.z) > 0.62;
+    if (wheelLike) candidates.push({ node, center, radius: (size.y + size.z) * 0.25 });
+  });
+
+  const clusters = [];
+  for (const candidate of candidates) {
+    let cluster = clusters.find((item) => item.center.distanceTo(candidate.center) < 0.38);
+    if (!cluster) {
+      cluster = { center: candidate.center.clone(), members: [], radius: candidate.radius };
+      clusters.push(cluster);
+    }
+    cluster.members.push(candidate.node);
+    cluster.radius = Math.max(cluster.radius, candidate.radius);
+  }
+
+  const rigs = [];
+  for (const cluster of clusters) {
+    const localCenter = root.worldToLocal(cluster.center.clone());
+    const steeringPivot = new THREE.Group();
+    steeringPivot.name = "forestline-wheel-steer-pivot";
+    root.add(steeringPivot);
+    steeringPivot.position.copy(localCenter);
+    const rollingPivot = new THREE.Group();
+    rollingPivot.name = "forestline-wheel-roll-pivot";
+    steeringPivot.add(rollingPivot);
+    root.updateMatrixWorld(true);
+    for (const mesh of cluster.members) rollingPivot.attach(mesh);
+    rigs.push({
+      steeringPivot,
+      rollingPivot,
+      front: cluster.center.z > 0,
+      radius: THREE.MathUtils.clamp(cluster.radius, 0.25, 0.62)
+    });
+  }
+  return rigs;
+}
+
 function loadCompressedGLB(file, loader) {
   return file.arrayBuffer().then(async (raw) => {
     let data = raw;
