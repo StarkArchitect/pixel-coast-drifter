@@ -873,7 +873,7 @@ export async function startCarGame() {
       .setAngularDamping(5.5)
       .setCanSleep(false)
       .setCcdEnabled(true)
-      .setEnabledRotations(false, true, false)
+      .enabledRotations(false, true, false)
   );
   playerCollider = physicsWorld.createCollider(
     RAPIER.ColliderDesc.cuboid(CAR_WIDTH * 0.48, 0.42, CAR_LENGTH * 0.46)
