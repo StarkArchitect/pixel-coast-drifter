@@ -354,9 +354,9 @@ function makeSharedWorld(renderer) {
   const waterMat = new THREE.MeshPhysicalMaterial({ color: 0x3b8f9a, roughness: 0.12, metalness: 0.12, clearcoat: 1, clearcoatRoughness: 0.06, transparent: false });
   waterMat.onBeforeCompile = (shader) => {
     shader.uniforms.uForestlineWaterTime = waterTime;
-    shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\\nuniform float uForestlineWaterTime;");
-    shader.vertexShader = shader.vertexShader.replace("#include <beginnormal_vertex>", "#include <beginnormal_vertex>\\nfloat waterDx = 0.45 * cos(position.x * 0.45 + uForestlineWaterTime * 1.6) * 0.055;\\nfloat waterDz = 0.24 * sin(position.z * 0.24 + uForestlineWaterTime * 1.2) * 0.045;\\nobjectNormal = normalize(vec3(-waterDx, 1.0, -waterDz));");
-    shader.vertexShader = shader.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\\ntransformed.y += sin(position.x * 0.45 + uForestlineWaterTime * 1.6) * 0.055 + cos(position.z * 0.24 + uForestlineWaterTime * 1.2) * 0.045;");
+    shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nuniform float uForestlineWaterTime;");
+    shader.vertexShader = shader.vertexShader.replace("#include <beginnormal_vertex>", "#include <beginnormal_vertex>\nfloat waterDx = 0.45 * cos(position.x * 0.45 + uForestlineWaterTime * 1.6) * 0.055;\nfloat waterDz = 0.24 * sin(position.z * 0.24 + uForestlineWaterTime * 1.2) * 0.045;\nobjectNormal = normalize(vec3(-waterDx, 1.0, -waterDz));");
+    shader.vertexShader = shader.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\ntransformed.y += sin(position.x * 0.45 + uForestlineWaterTime * 1.6) * 0.055 + cos(position.z * 0.24 + uForestlineWaterTime * 1.2) * 0.045;");
   };
   waterMat.customProgramCacheKey = () => "forestline-analytic-water-v1";
   const trunkGeo = new THREE.CylinderGeometry(0.16, 0.27, 2.2, 7);
@@ -672,7 +672,6 @@ export async function startCarGame() {
   const fill = new THREE.DirectionalLight(0xa4c6dc, 0.7);
   fill.position.set(35, 30, 65);
   scene.add(fill);
-  const pmrem = new THREE.PMREMGenerator(renderer);
   let environment = null;
   try {
     window.__FORESTLINE_BOOT_STAGE__ = "renderer-backend-initialization";
@@ -1154,7 +1153,7 @@ export async function startCarGame() {
       rainGroup.material.dispose();
       disposeObject(carRoot);
       if (importedMap) disposeObject(importedMap);
-      environment.dispose();
+      environment?.dispose();
       renderer.dispose();
       renderer.domElement.remove();
       draco.dispose();
