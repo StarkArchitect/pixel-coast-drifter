@@ -3,95 +3,147 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover,user-scalable=no">
-  <meta name="theme-color" content="#102a36">
-  <meta name="description" content="Pixel Coast Drifter - an atmospheric 3D coastal driving adventure.">
+  <meta name="theme-color" content="#0b1114">
+  <meta name="description" content="Forestline Infinite Drive — a Porsche forest-road driving experience in your browser.">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Coast Drifter">
+  <meta name="apple-mobile-web-app-title" content="Forestline Drive">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./icon.svg">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <title>Pixel Coast Drifter</title>
+  <title>FORESTLINE — Infinite Drive</title>
 </head>
 <body>
   <main id="game-root">
-    <div id="game-canvas-host"></div>
-    <div class="film-grain" aria-hidden="true"></div>
+    <div id="scene-host"></div>
+    <div class="cinema-grain" aria-hidden="true"></div>
     <header class="topbar">
-      <div class="brand"><span class="brand-icon">PC</span><span>PIXEL COAST <b>DRIFTER</b></span></div>
-      <div class="top-center"><span class="live-dot"></span><span id="world-label">SUNSET ISLAND</span></div>
-      <button class="icon-button" id="pause-button" aria-label="Pause game">Ⅱ</button>
+      <div class="brand-lockup">
+        <span class="brand-glyph">F</span>
+        <span class="brand-name">FORESTLINE <b>DRIVE</b></span>
+      </div>
+      <div class="top-center"><span class="live-dot"></span><span>INFINITE FOREST ROUTE</span></div>
+      <div class="top-actions">
+        <button id="perf-toggle" class="glass-button tiny" type="button">PERF</button>
+        <button id="pause-drive" class="glass-button pause-button" type="button" aria-label="Pause">Ⅱ</button>
+      </div>
     </header>
-    <section id="game-hud" class="game-hud is-hidden">
+
+    <section id="start-screen" class="start-screen">
+      <div class="start-copy">
+        <div class="eyebrow"><span class="live-dot"></span> AN OPEN ROAD. NO FINISH LINE.</div>
+        <h1>FOREST<br><em>LINE</em><i>.</i></h1>
+        <div class="start-kicker">INFINITE DRIVE</div>
+        <p class="start-description">Take the long way home. Find your rhythm through the pines, follow the dirt, and let the road keep going.</p>
+        <div class="asset-imports">
+          <div class="asset-import-row">
+            <div class="asset-import-copy">
+              <span class="asset-number">01 / HERO VEHICLE</span>
+              <strong>PORSCHE 911 TURBO</strong>
+              <small id="car-chip">DEMO CAR ACTIVE</small>
+            </div>
+            <button id="import-car" class="import-button" type="button">IMPORT GLB <span>＋</span></button>
+            <input id="car-file" class="file-input" type="file" accept=".glb,.gz,model/gltf-binary,application/gzip">
+          </div>
+          <div class="asset-import-row">
+            <div class="asset-import-copy">
+              <span class="asset-number">02 / ENVIRONMENT</span>
+              <strong>FOREST ROAD MAP</strong>
+              <small id="map-chip">PROCEDURAL FOREST ACTIVE</small>
+            </div>
+            <button id="import-map" class="import-button" type="button">IMPORT GLB <span>＋</span></button>
+            <input id="map-file" class="file-input" type="file" accept=".glb,.gz,model/gltf-binary,application/gzip">
+          </div>
+        </div>
+        <div class="asset-note">Download the optimized .glb.gz models from this chat, save them in Files, then import them above. The game also runs with its built-in car and forest.</div>
+        <button id="start-drive" class="primary-button" type="button"><span>START YOUR DRIVE</span><b>↗</b></button>
+        <div class="start-foot"><span>THREE.JS</span><i></i><span>RAPIER PHYSICS</span><i></i><span>ENDLESS ROAD</span></div>
+      </div>
+      <div class="start-aside">
+        <div class="aside-ring"><span>GO<br>FAR</span></div>
+        <div class="aside-meta">NO MAP. NO LIMIT.<br>JUST DRIVE.</div>
+      </div>
+    </section>
+
+    <section id="drive-hud" class="drive-hud is-hidden">
       <div class="objective-card">
-        <div class="micro-label">COASTAL DISCOVERY</div>
-        <div id="objective-text">Collect the island relics</div>
-        <div class="objective-progress"><span id="objective-fill"></span></div>
-        <div class="objective-meta"><span id="relic-count">0 / 12 RELICS</span><span id="checkpoint-label">CHECKPOINT 01</span></div>
+        <span class="micro-label">THE ROAD AHEAD</span>
+        <strong>KEEP THE LINE</strong>
+        <div class="objective-foot"><span id="status-value">GRAVEL RUN</span><span id="weather-value">CLEAR</span></div>
       </div>
       <div class="speed-card">
-        <div class="speed-label">VELOCITY <span>KM/H</span></div>
-        <div class="speed-value"><span id="speed-value">000</span><small>KM/H</small></div>
-        <div class="speed-track"><span id="speed-fill"></span></div>
-        <div class="speed-meta"><span id="gear-value">N</span><span id="drive-state">CRUISE</span></div>
+        <div class="speed-label">SPEED <span>KM/H</span></div>
+        <div class="speed-main"><strong id="speed-value">000</strong><small>KM/H</small></div>
+        <div class="speed-sub"><span id="gear-value">N</span><span>GEAR</span></div>
       </div>
-      <div class="timer-card"><span>TIME</span><strong id="timer-value">00:00.0</strong><span id="mode-label">FREE ROAM</span></div>
-      <div id="toast" class="toast" role="status"></div>
+      <div class="distance-card">
+        <span>DISTANCE</span><strong id="distance-value">0.00 KM</strong>
+        <small>BEST <b id="best-value">0.00 KM</b></small>
+      </div>
     </section>
-    <section id="touch-controls" class="touch-controls is-hidden" aria-label="Driving controls">
-      <div class="steering-zone">
-        <div id="stick-base" class="stick-base"><div id="stick-knob" class="stick-knob"></div></div>
-        <div class="control-caption">STEER</div>
+
+    <section id="drive-controls" class="drive-controls is-hidden" aria-label="Driving controls">
+      <div class="steer-zone">
+        <div id="steer-stick" class="steer-stick"><div id="steer-knob" class="steer-knob"></div></div>
+        <span class="control-label">STEER</span>
       </div>
       <div class="pedal-zone">
-        <button class="drive-button boost-button" data-action="boost"><span>BOOST</span><b>⚡</b></button>
-        <button class="drive-button drift-button" data-action="drift"><span>DRIFT</span><b>◈</b></button>
-        <button class="drive-button brake-button" data-action="brake"><span>BRAKE</span><b>▼</b></button>
-        <button class="drive-button gas-button" data-action="gas"><span>GAS</span><b>▲</b></button>
+        <button class="drive-control boost-control" type="button" data-control="boost"><span>BOOST</span><b>ϟ</b></button>
+        <button class="drive-control drift-control" type="button" data-control="drift"><span>HANDBRAKE</span><b>◇</b></button>
+        <button class="drive-control brake-control" type="button" data-control="brake"><span>BRAKE / REV</span><b>▼</b></button>
+        <button class="drive-control gas-control" type="button" data-control="gas"><span>THROTTLE</span><b>▲</b></button>
       </div>
+      <div class="boost-meter"><span>BOOST</span><div><i id="boost-fill"></i></div></div>
     </section>
-    <div class="quick-tools is-hidden" id="quick-tools">
-      <button id="weather-button" class="tool-button"><span>☀</span><small>WEATHER</small></button>
-      <button id="sound-button" class="tool-button"><span>♫</span><small>SOUND ON</small></button>
-      <button id="settings-button" class="tool-button"><span>⚙</span><small>SETTINGS</small></button>
+
+    <div id="bottom-tools" class="bottom-tools is-hidden">
+      <button id="camera-toggle" class="tool-button" type="button">CHASE</button>
+      <button id="reset-car" class="tool-button" type="button">RESET</button>
+      <button id="open-settings" class="tool-button" type="button">SETTINGS</button>
     </div>
-    <section id="start-screen" class="screen-overlay">
-      <div class="start-copy">
-        <div class="eyebrow"><span class="live-dot"></span> OPEN COAST / DRIVE YOUR STORY</div>
-        <h1>PIXEL COAST<br><em>DRIFTER</em><span class="title-period">.</span></h1>
-        <p>A quiet island. Endless coastline. One road made for the perfect drift.</p>
-        <button id="start-button" class="primary-button"><span>START YOUR DRIVE</span><b>↗</b></button>
-        <div class="start-foot"><span>3D PIXEL WORLD</span><i></i><span>ISLAND EXPLORATION</span><i></i><span>BUILT FOR IPHONE</span></div>
-      </div>
-      <div class="start-side"><div class="orbit-mark">✳</div><div class="side-note">FIND YOUR<br>OWN LINE.</div></div>
-    </section>
+
     <section id="pause-screen" class="modal-screen is-hidden">
       <div class="modal-card">
-        <div class="eyebrow">DRIVE PAUSED</div><h2>TAKE A BREATHER.</h2>
-        <p>Your island run is saved locally.</p>
-        <button id="resume-button" class="primary-button">RESUME DRIVE <b>↗</b></button>
-        <button id="restart-button" class="secondary-button">RESTART ISLAND</button>
+        <div class="eyebrow">PIT STOP / PAUSED</div>
+        <h2>TAKE YOUR TIME.</h2>
+        <p>The road will be waiting.</p>
+        <button id="resume-drive" class="primary-button" type="button"><span>RESUME DRIVE</span><b>↗</b></button>
+        <button id="restart-drive" class="secondary-button" type="button">RESTART RUN</button>
       </div>
     </section>
+
     <section id="settings-screen" class="modal-screen is-hidden">
       <div class="modal-card settings-card">
-        <div class="eyebrow">GARAGE OPTIONS</div><h2>MAKE IT YOURS.</h2>
-        <label class="setting-row">GRAPHICS QUALITY
+        <div class="eyebrow">DRIVER PREFERENCES</div>
+        <h2>SET YOUR PACE.</h2>
+        <label class="setting-row">RENDER QUALITY
           <select id="quality-select"><option value="high">HIGH</option><option value="balanced" selected>BALANCED</option><option value="battery">BATTERY</option></select>
         </label>
-        <label class="setting-row">FRAME LIMIT
-          <select id="fps-select"><option value="60" selected>60 FPS</option><option value="30">30 FPS / POWER SAVE</option></select>
+        <label class="setting-row">WEATHER
+          <select id="weather-select"><option value="CLEAR">CLEAR</option><option value="MIST">MIST</option><option value="RAIN">RAIN</option></select>
         </label>
-        <label class="setting-row">STEERING
-          <select id="steer-select"><option value="joystick" selected>JOYSTICK</option><option value="buttons">LEFT / RIGHT BUTTONS</option></select>
+        <label class="setting-row">ENGINE AUDIO
+          <input id="sound-toggle" type="checkbox" checked>
         </label>
-        <button id="settings-close" class="primary-button">DONE <b>✓</b></button>
+        <button id="settings-done" class="primary-button" type="button"><span>DONE</span><b>✓</b></button>
       </div>
     </section>
-    <section id="rotate-screen" class="rotate-screen">
-      <div class="rotate-card"><div class="rotate-icon">↻</div><h2>ROTATE TO LANDSCAPE</h2><p>Pixel Coast is made for the wide open road.</p></div>
-    </section>
-    <div id="boot-status" class="boot-status">INITIALIZING ISLAND ENGINE…</div>
+
+    <aside id="perf-panel" class="perf-panel is-hidden">
+      <div class="perf-heading">FORESTLINE / RENDER DIAGNOSTICS</div>
+      <div><span>FPS / SEC</span><b id="perf-fps">—</b></div>
+      <div><span>DRAW CALLS</span><b id="perf-calls">—</b></div>
+      <div><span>TRIANGLES</span><b id="perf-tris">—</b></div>
+      <div><span>GEOMETRIES</span><b id="perf-geo">—</b></div>
+      <div><span>TEXTURES</span><b id="perf-tex">—</b></div>
+      <small>One-second renderer.info averages / peaks are logged to the console.</small>
+    </aside>
+
+    <div id="loading-screen" class="loading-screen"><div class="loading-mark">F</div><span>BUILDING THE ROAD AHEAD</span></div>
+    <div id="asset-status" class="asset-status">INITIALIZING FORESTLINE ENGINE…</div>
+    <div id="rotate-screen" class="rotate-screen">
+      <div class="rotate-card"><div class="rotate-icon">↻</div><h2>ROTATE TO LANDSCAPE</h2><p>Forestline is built for the open road.</p></div>
+    </div>
   </main>
   <script type="module" src="./src/main.js"></script>
 </body>
