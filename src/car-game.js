@@ -260,10 +260,9 @@ function createForestInstances(group, startZ, shared, chunkIndex) {
 }
 
 function createWater(startZ, shared) {
-  const geo = new THREE.PlaneGeometry(30, 68, 40, 28);
+  const geo = new THREE.PlaneGeometry(30, 68, 28, 44);
   geo.rotateX(-Math.PI / 2);
   const mesh = new THREE.Mesh(geo, shared.waterMat);
-  mesh.userData.basePositions = geo.attributes.position.array.slice();
   mesh.position.set(roadCenter(startZ + 50) + 42, -0.32, startZ + 50);
   mesh.userData.water = true;
   return mesh;
@@ -351,7 +350,15 @@ function makeSharedWorld(renderer) {
   const wind = { value: 0 };
   const crownMat = makeWindMaterial(new THREE.MeshStandardMaterial({ color: 0x4e7650, roughness: 1, flatShading: true }), wind);
   const rockMat = new THREE.MeshStandardMaterial({ color: 0x6a7162, roughness: 1, flatShading: true });
-  const waterMat = new THREE.MeshPhysicalMaterial({ color: 0x3b8f9a, roughness: 0.095, metalness: 0.16, clearcoat: 1, clearcoatRoughness: 0.08, transparent: false });
+  const waterTime = { value: 0 };
+  const waterMat = new THREE.MeshPhysicalMaterial({ color: 0x3b8f9a, roughness: 0.12, metalness: 0.12, clearcoat: 1, clearcoatRoughness: 0.06, transparent: false });
+  waterMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uForestlineWaterTime = waterTime;
+    shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\\nuniform float uForestlineWaterTime;");
+    shader.vertexShader = shader.vertexShader.replace("#include <beginnormal_vertex>", "#include <beginnormal_vertex>\\nfloat waterDx = 0.45 * cos(position.x * 0.45 + uForestlineWaterTime * 1.6) * 0.055;\\nfloat waterDz = 0.24 * sin(position.z * 0.24 + uForestlineWaterTime * 1.2) * 0.045;\\nobjectNormal = normalize(vec3(-waterDx, 1.0, -waterDz));");
+    shader.vertexShader = shader.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\\ntransformed.y += sin(position.x * 0.45 + uForestlineWaterTime * 1.6) * 0.055 + cos(position.z * 0.24 + uForestlineWaterTime * 1.2) * 0.045;");
+  };
+  waterMat.customProgramCacheKey = () => "forestline-analytic-water-v1";
   const trunkGeo = new THREE.CylinderGeometry(0.16, 0.27, 2.2, 7);
   const crownGeo = new THREE.ConeGeometry(1.65, 4.2, 7, 2);
   const rockGeo = new THREE.DodecahedronGeometry(1, 0);
@@ -372,7 +379,7 @@ function makeSharedWorld(renderer) {
   }
   return {
     dirt, groundMaterial, roadMaterial, rutMaterial, trunkGeo, crownGeo, rockGeo,
-    trunkMat: trunkMaterial, crownMat, rockMat, waterMat, wind, cloudMesh,
+    trunkMat: trunkMaterial, crownMat, rockMat, waterMat, waterTime, wind, cloudMesh,
     dispose() {
       dirt.dispose();
       for (const obj of [groundMaterial, roadMaterial, rutMaterial, trunkMat, crownMat, rockMat, waterMat, cloudMesh.material]) obj.dispose();
@@ -475,34 +482,28 @@ function createInfiniteWorld(scene, physicsWorld, shared) {
     }
     for (const [index, chunk] of chunks) {
       if (index < current - CHUNK_BACK - 1 || index > current + CHUNK_AHEAD + 1) {
-        physicsWorld.removeRigidBody(chunk.roadBody);
-        physicsWorld.removeRigidBody(chunk.groundBody);
+        if (chunk.roadBody) physicsWorld.removeRigidBody(chunk.roadBody);
+        if (chunk.groundBody) physicsWorld.removeRigidBody(chunk.groundBody);
         waterMaterials.delete(index);
         scene.remove(chunk.group);
+        chunk.group.traverse((node) => {
+          if (node.geometry && node.geometry !== shared.trunkGeo && node.geometry !== shared.crownGeo && node.geometry !== shared.rockGeo) node.geometry.dispose();
+        });
         chunks.delete(index);
       }
     }
   }
   function update(dt, z) {
     shared.wind.value += dt;
+    shared.waterTime.value += dt;
     ensure(z);
-    for (const water of waterMaterials.values()) {
-      const a = water.geometry.attributes.position;
-      const arr = a.array;
-      for (let i = 0; i < arr.length; i += 3) {
-        const x = arr[i], z0 = water.userData.basePositions[i + 2];
-        arr[i + 1] = Math.sin(x * 0.45 + shared.wind.value * 1.6) * 0.055 + Math.cos(z0 * 0.24 + shared.wind.value * 1.2) * 0.045;
-      }
-      a.needsUpdate = true;
-      water.geometry.computeVertexNormals();
-    }
     shared.cloudMesh.position.x += dt * 0.8;
     if (shared.cloudMesh.position.x > 180) shared.cloudMesh.position.x = -180;
   }
   function dispose() {
     for (const chunk of chunks.values()) {
-      physicsWorld.removeRigidBody(chunk.roadBody);
-      physicsWorld.removeRigidBody(chunk.groundBody);
+      if (chunk.roadBody) physicsWorld.removeRigidBody(chunk.roadBody);
+      if (chunk.groundBody) physicsWorld.removeRigidBody(chunk.groundBody);
       scene.remove(chunk.group);
       chunk.group.traverse((o) => { if (o.geometry && o.geometry !== shared.trunkGeo && o.geometry !== shared.crownGeo && o.geometry !== shared.rockGeo) o.geometry.dispose(); });
     }
@@ -672,9 +673,22 @@ export async function startCarGame() {
   fill.position.set(35, 30, 65);
   scene.add(fill);
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const environment = pmrem.fromScene(new RoomEnvironment(), 0.035);
-  scene.environment = environment.texture;
-  pmrem.dispose();
+  let environment = null;
+  try {
+    window.__FORESTLINE_BOOT_STAGE__ = "renderer-backend-initialization";
+    await renderer.init();
+    window.__FORESTLINE_BOOT_STAGE__ = "environment-prefilter";
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    try {
+      environment = pmrem.fromScene(new RoomEnvironment(), 0.035);
+      scene.environment = environment.texture;
+    } finally {
+      pmrem.dispose();
+    }
+  } catch (error) {
+    console.warn("[FORESTLINE] Optional environment prefilter skipped:", error);
+    scene.environment = null;
+  }
 
   const shared = makeSharedWorld(renderer);
   scene.add(shared.cloudMesh);
@@ -706,6 +720,7 @@ export async function startCarGame() {
   let boostEnergy = 100;
   let driftTime = 0;
   let elapsed = 0;
+  let hudAccumulator = 0;
   let nextBestSave = 25;
   let cameraMode = 0;
   let quality = safeStorageGet("forestline-quality", "balanced") || "balanced";
@@ -821,7 +836,9 @@ export async function startCarGame() {
   byId("import-car").addEventListener("click", () => byId("car-file").click());
   byId("import-map").addEventListener("click", () => byId("map-file").click());
 
+  window.__FORESTLINE_BOOT_STAGE__ = "rapier-initialization";
   await RAPIER.init();
+  window.__FORESTLINE_BOOT_STAGE__ = "road-stream-and-colliders";
   physicsWorld = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
   physicsWorld.timestep = FIXED_DT;
   world = createInfiniteWorld(scene, physicsWorld, shared);
@@ -844,6 +861,7 @@ export async function startCarGame() {
     playerBody
   );
 
+  window.__FORESTLINE_BOOT_STAGE__ = "controls-and-game-systems";
   const input = createInput();
   const audio = createAudio();
   const startScreen = byId("start-screen");
@@ -1024,7 +1042,6 @@ export async function startCarGame() {
       }
     }
     audio.update(speed, driftTime > 0.06, boosting);
-    renderHud();
   }
 
   function updateCarVisual(dt) {
@@ -1103,6 +1120,11 @@ export async function startCarGame() {
         steps++;
       }
       elapsed += delta;
+      hudAccumulator += delta;
+      if (hudAccumulator >= 0.1) {
+        renderHud();
+        hudAccumulator %= 0.1;
+      }
       world.update(delta, playerBody.translation().z);
       updateCarVisual(delta);
       updateRain(delta);
@@ -1117,6 +1139,7 @@ export async function startCarGame() {
   requestAnimationFrame(frame);
   resize();
 
+  window.__FORESTLINE_BOOT_STAGE__ = "ready";
   byId("loading-screen").classList.add("is-hidden");
   setStatus("READY · IMPORT YOUR MODELS OR START THE DRIVE");
   return {
