@@ -6,6 +6,7 @@ import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import Stats from "three/addons/libs/stats.module.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { Sky } from "three/addons/objects/Sky.js";
 
 const FIXED_DT = 1 / 60;
 const CHUNK_LENGTH = 100;
@@ -661,6 +662,14 @@ export async function startCarGame() {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x879a8d);
   scene.fog = new THREE.FogExp2(0x9cae9d, 0.00165);
+  const sky = new Sky();
+  sky.scale.setScalar(1500);
+  const skyUniforms = sky.material.uniforms;
+  skyUniforms.turbidity.value = 7;
+  skyUniforms.rayleigh.value = 1.8;
+  skyUniforms.mieCoefficient.value = 0.0045;
+  skyUniforms.mieDirectionalG.value = 0.82;
+  scene.add(sky);
   const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.1, 1700);
   camera.position.set(0, 5.2, -12.5);
 
@@ -668,6 +677,7 @@ export async function startCarGame() {
   scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xffe4bd, 3.1);
   sun.position.set(-45, 85, -32);
+  skyUniforms.sunPosition.value.copy(sun.position).normalize();
   scene.add(sun);
   const fill = new THREE.DirectionalLight(0xa4c6dc, 0.7);
   fill.position.set(35, 30, 65);
@@ -734,6 +744,13 @@ export async function startCarGame() {
   const up = new THREE.Vector3(0, 1, 0);
   const carRoot = new THREE.Group();
   carRoot.name = "player-car";
+  const carContactShadow = new THREE.Mesh(
+    new THREE.CircleGeometry(1.65, 32),
+    new THREE.MeshBasicMaterial({ color: 0x111912, transparent: true, opacity: 0.26, depthWrite: false })
+  );
+  carContactShadow.rotation.x = -Math.PI / 2;
+  carContactShadow.position.set(0, 0.012, 0);
+  carRoot.add(carContactShadow);
   scene.add(carRoot);
 
   function setStatus(message) {
@@ -970,6 +987,9 @@ export async function startCarGame() {
   byId("weather-select").addEventListener("change", (event) => {
     const v = event.target.value;
     scene.fog.density = v === "MIST" ? 0.0028 : v === "RAIN" ? 0.00205 : 0.00165;
+    skyUniforms.turbidity.value = v === "MIST" ? 11 : v === "RAIN" ? 16 : 7;
+    skyUniforms.rayleigh.value = v === "RAIN" ? 0.7 : v === "MIST" ? 1.15 : 1.8;
+    skyUniforms.mieCoefficient.value = v === "RAIN" ? 0.012 : v === "MIST" ? 0.008 : 0.0045;
     scene.background.set(v === "MIST" ? 0x9ca99e : v === "RAIN" ? 0x52636b : 0x879a8d);
     hemi.intensity = v === "RAIN" ? 1.0 : v === "MIST" ? 1.25 : 1.42;
     sun.intensity = v === "RAIN" ? 1.45 : v === "MIST" ? 2.1 : 3.1;
@@ -1164,6 +1184,8 @@ export async function startCarGame() {
       rainGeo.dispose();
       rainGroup.material.dispose();
       disposeObject(carRoot);
+      carContactShadow.geometry.dispose();
+      carContactShadow.material.dispose();
       if (importedMap) disposeObject(importedMap);
       environment?.dispose();
       renderer.dispose();
