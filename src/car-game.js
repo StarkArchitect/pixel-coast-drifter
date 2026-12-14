@@ -542,6 +542,7 @@ function createCarFallback() {
       rim.rotation.z = Math.PI / 2;
       wheel.add(tire, rim);
       wheel.position.set(x, 0.43, z);
+      wheel.userData.front = z < 0;
       car.add(wheel);
       wheels.push(wheel);
     }
@@ -1078,6 +1079,7 @@ export async function startCarGame() {
   let bestDistance = Number(safeStorageGet("forestline-best-distance", "0")) || 0;
   let yaw = 0;
   let speed = 0;
+  let visualSteer = 0;
   let boostEnergy = 100;
   let driftTime = 0;
   let elapsed = 0;
@@ -1160,7 +1162,12 @@ export async function startCarGame() {
     const fallback = createCarFallback();
     currentCar = { ...fallback, headingOffset: Math.PI };
     carRoot.add(fallback.root);
-    carWheels = fallback.wheels;
+    carWheels = fallback.wheels.map((wheel) => ({
+      steeringPivot: wheel,
+      rollingPivot: wheel,
+      front: Boolean(wheel.userData.front),
+      radius: 0.43
+    }));
   }
   addFallbackCar();
 
@@ -1182,15 +1189,12 @@ export async function startCarGame() {
       carWheels = [];
       root.updateMatrixWorld(true);
       root.traverse((node) => {
-        if (!node.isMesh) return;
-        node.castShadow = true;
-        const b = new THREE.Box3().setFromObject(node);
-        const s = new THREE.Vector3();
-        const c = new THREE.Vector3();
-        b.getSize(s);
-        b.getCenter(c);
-        if (s.y > 0.48 && s.z > 0.48 && s.x < 0.48 && Math.abs(c.x) > 0.55) carWheels.push(node);
+        if (node.isMesh) {
+          node.castShadow = true;
+          node.receiveShadow = false;
+        }
       });
+      carWheels = buildImportedWheelRig(root);
       if (currentCar) {
         carRoot.remove(currentCar.root);
         disposeObject(currentCar.root);
@@ -1582,10 +1586,14 @@ export async function startCarGame() {
     const rot = playerBody.rotation();
     carRoot.position.set(p.x, p.y - 0.43, p.z);
     carRoot.rotation.y = yaw + (currentCar?.headingOffset ?? Math.PI);
-    carRoot.rotation.z = driftTime > 0.02 ? -input.read().steer * 0.045 : 0;
-    const wheelSpin = speed * dt / 0.43;
+    const steerInput = input.read().steer;
+    const targetWheelAngle = steerInput * (driftTime > 0.02 ? 0.50 : 0.34);
+    visualSteer += (targetWheelAngle - visualSteer) * (1 - Math.exp(-13 * dt));
+    carRoot.rotation.z = driftTime > 0.02 ? -steerInput * 0.028 : 0;
     for (const wheel of carWheels) {
-      if (wheel && wheel.rotation) wheel.rotation.x += wheelSpin;
+      if (!wheel?.steeringPivot || !wheel?.rollingPivot) continue;
+      wheel.steeringPivot.rotation.y = wheel.front ? visualSteer : 0;
+      wheel.rollingPivot.rotation.x += speed * dt / (wheel.radius || 0.43);
     }
   }
   function updateCamera(dt) {
