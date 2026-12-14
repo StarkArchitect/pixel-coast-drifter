@@ -11,9 +11,9 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 const FIXED_DT = 1 / 60;
 const CHUNK_LENGTH = 100;
-const CHUNK_BACK = 2;
-const CHUNK_AHEAD = 7;
-const ROAD_WIDTH = 7.4;
+const CHUNK_BACK = 1;
+const CHUNK_AHEAD = 5;
+const ROAD_WIDTH = 8.0;
 const CAR_LENGTH = 4.5;
 const CAR_WIDTH = 2.05;
 
@@ -39,10 +39,12 @@ function roadSlope(z) {
   return (roadCenter(z + e) - roadCenter(z - e)) / (2 * e);
 }
 function terrainHeight(x, z) {
-  return -0.58
-    + Math.sin(x * 0.032 + z * 0.004) * 1.05
-    + Math.cos(z * 0.017 - x * 0.014) * 0.7
-    + Math.sin(x * 0.008 + z * 0.008) * 1.8;
+  const rolling = Math.sin(x * 0.032 + z * 0.004) * 1.1
+    + Math.cos(z * 0.017 - x * 0.014) * 0.8
+    + Math.sin(x * 0.008 + z * 0.008) * 2.15;
+  const ridge = Math.pow(Math.max(0, Math.sin(x * 0.018 + z * 0.006)), 2) * 3.4;
+  const valley = Math.cos(x * 0.012 - z * 0.003) * 1.1;
+  return -0.65 + rolling + ridge + valley;
 }
 function roadHeight(z) {
   return terrainHeight(roadCenter(z), z) + 0.38;
@@ -83,6 +85,28 @@ function makeTreeShadowTexture() {
   ctx.fillRect(0, 0, 128, 128);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function makeDirtBumpTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 512;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#858585";
+  ctx.fillRect(0, 0, 512, 512);
+  const rng = seeded(38471);
+  for (let i = 0; i < 26000; i++) {
+    const value = Math.floor(70 + rng() * 150);
+    ctx.fillStyle = "rgba(" + value + "," + value + "," + value + "," + (0.08 + rng() * 0.24) + ")";
+    const radius = 0.3 + rng() * 2.1;
+    ctx.beginPath();
+    ctx.ellipse(rng() * 512, rng() * 512, radius * 1.8, radius, rng() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(2, 9);
+  texture.anisotropy = 4;
   return texture;
 }
 
@@ -178,16 +202,69 @@ function makeBroadleafGeometry() {
 }
 
 function makeGrassGeometry() {
-  const pieces = [];
-  for (const angle of [0, Math.PI / 3, -Math.PI / 3]) {
-    const blade = new THREE.PlaneGeometry(0.16, 0.94, 1, 2);
-    blade.translate(0, 0.47, 0);
-    blade.rotateY(angle);
-    pieces.push(blade);
+  const positions = [];
+  const indices = [];
+  const bladeCount = 6;
+  const levels = [
+    { t: 0, width: 0.105, lean: 0 },
+    { t: 0.34, width: 0.074, lean: 0.035 },
+    { t: 0.72, width: 0.035, lean: 0.10 },
+    { t: 1, width: 0.002, lean: 0.18 }
+  ];
+  for (let blade = 0; blade < bladeCount; blade++) {
+    const angle = blade * (Math.PI * 2 / bladeCount) + (blade % 2) * 0.18;
+    const dx = Math.cos(angle), dz = Math.sin(angle);
+    const px = -dz, pz = dx;
+    const height = 0.42 + (blade % 3) * 0.12;
+    const first = positions.length / 3;
+    for (const level of levels) {
+      const cx = dx * level.lean;
+      const cz = dz * level.lean;
+      positions.push(
+        cx - px * level.width, level.t * height, cz - pz * level.width,
+        cx + px * level.width, level.t * height, cz + pz * level.width
+      );
+    }
+    for (let segment = 0; segment < levels.length - 1; segment++) {
+      const a = first + segment * 2;
+      indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+    }
   }
-  const merged = mergeGeometries(pieces, false);
-  pieces.forEach((geometry) => geometry.dispose());
-  return merged;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function makeRoadShoulders(startZ, material) {
+  const positions = [];
+  const indices = [];
+  const steps = 52;
+  for (let side = -1; side <= 1; side += 2) {
+    const base = positions.length / 3;
+    for (let i = 0; i <= steps; i++) {
+      const z = startZ + CHUNK_LENGTH * i / steps;
+      const cx = roadCenter(z);
+      const slope = roadSlope(z);
+      const inv = 1 / Math.sqrt(slope * slope + 1);
+      const sx = inv * side;
+      const sz = -slope * inv * side;
+      const y = roadHeight(z) + 0.012;
+      for (const offset of [ROAD_WIDTH * 0.5 - 0.06, ROAD_WIDTH * 0.5 + 0.92]) {
+        positions.push(cx + sx * offset, y, z + sz * offset);
+      }
+      if (i < steps) {
+        const a = base + i * 2;
+        indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return new THREE.Mesh(geometry, material);
 }
 
 function makeRoadMesh(startZ, material) {
@@ -258,11 +335,11 @@ function makeTerrain(startZ, material) {
       const y = terrainHeight(x, z);
       positions.push(x, y, z);
       const d = Math.abs(x - roadCenter(z));
-      if (d < 5.8) color.set(0x786449);
-      else if (y > 1.2) color.set(0x526b4b);
-      else if (d > 48) color.set(0x354c3e);
-      else color.set(0x57734b);
-      const variation = 0.92 + ((ix * 13 + iz * 19) % 9) * 0.018;
+      if (d < 6.0) color.set(0x75634d);
+      else if (y > 3.2) color.set(0x4b6848);
+      else if (d > 54) color.set(0x2d4539);
+      else color.set(0x3e5d43);
+      const variation = 0.84 + ((ix * 13 + iz * 19) % 13) * 0.025;
       colors.push(color.r * variation, color.g * variation, color.b * variation);
       if (ix < nx && iz < nz) {
         const a = iz * (nx + 1) + ix;
@@ -470,9 +547,14 @@ function loadCompressedGLB(file, loader) {
 
 function makeSharedWorld(renderer) {
   const dirt = makeDirtTexture();
+  const dirtBump = makeDirtBumpTexture();
   const groundMaterial = makeGroundMaterial();
-  const roadMaterial = new THREE.MeshStandardMaterial({ map: dirt, color: 0xc8b69a, roughness: 1, metalness: 0 });
-  const rutMaterial = new THREE.MeshBasicMaterial({ color: 0x362a22, transparent: true, opacity: 0.34, depthWrite: false });
+  const roadMaterial = new THREE.MeshStandardMaterial({
+    map: dirt, bumpMap: dirtBump, bumpScale: 0.11,
+    color: 0xe0d0b7, roughness: 0.97, metalness: 0
+  });
+  const shoulderMaterial = new THREE.MeshStandardMaterial({ color: 0x71634f, roughness: 1, metalness: 0 });
+  const rutMaterial = new THREE.MeshStandardMaterial({ color: 0x42342a, roughness: 1, metalness: 0, transparent: true, opacity: 0.72, depthWrite: true });
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x514131, roughness: 1, flatShading: true });
   const wind = { value: 0 };
   const crownMat = makeWindMaterial(new THREE.MeshStandardMaterial({ color: 0x4e7650, roughness: 0.93, flatShading: true }), wind);
@@ -605,6 +687,7 @@ function createInfiniteWorld(scene, physicsWorld, shared) {
     group.name = "road-chunk-" + index;
     const terrain = makeTerrain(startZ, shared.groundMaterial);
     group.add(terrain);
+    group.add(makeRoadShoulders(startZ, shared.shoulderMaterial));
     const road = makeRoadMesh(startZ, shared.roadMaterial);
     group.add(road);
     group.add(makeRutMesh(startZ, shared.rutMaterial));
