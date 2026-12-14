@@ -421,7 +421,7 @@ function makePerformance(renderer) {
       if (rows.geo) rows.geo.textContent = String(report.geometries);
       if (rows.tex) rows.tex.textContent = String(report.textures);
       if (rows.fps) rows.fps.textContent = String(report.fps);
-      if (new URLSearchParams(location.search).get("debug") === "1") console.info("[FORESTLINE PERF]", report);
+      console.info("[FORESTLINE PERF]", report);
       totalCalls = totalTris = frames = peakCalls = peakTris = 0;
       last = now;
     }
@@ -459,7 +459,7 @@ function createInfiniteWorld(scene, physicsWorld, shared) {
     const roadIndices = road.geometry.index.array;
     const roadBody = physicsWorld.createRigidBody(RAPIER.RigidBodyDesc.fixed());
     physicsWorld.createCollider(
-      RAPIER.ColliderDesc.trimesh(roadVertices, roadIndices).setFriction(1.15).setRestitution(0.0),
+      RAPIER.ColliderDesc.trimesh(roadVertices, new Uint32Array(roadIndices)).setFriction(1.15).setRestitution(0.0),
       roadBody
     );
     const groundBody = physicsWorld.createRigidBody(
