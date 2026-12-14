@@ -263,6 +263,7 @@ function createWater(startZ, shared) {
   const geo = new THREE.PlaneGeometry(30, 68, 40, 28);
   geo.rotateX(-Math.PI / 2);
   const mesh = new THREE.Mesh(geo, shared.waterMat);
+  mesh.userData.basePositions = geo.attributes.position.array.slice();
   mesh.position.set(roadCenter(startZ + 50) + 42, -0.32, startZ + 50);
   mesh.userData.water = true;
   return mesh;
@@ -489,8 +490,8 @@ function createInfiniteWorld(scene, physicsWorld, shared) {
       const a = water.geometry.attributes.position;
       const arr = a.array;
       for (let i = 0; i < arr.length; i += 3) {
-        const x = arr[i], z0 = arr[i + 2];
-        arr[i + 2] = Math.sin(x * 0.45 + shared.wind.value * 1.6) * 0.055 + Math.cos(z0 * 0.24 + shared.wind.value * 1.2) * 0.045;
+        const x = arr[i], z0 = water.userData.basePositions[i + 2];
+        arr[i + 2] = z0 - Math.sin(x * 0.45 + shared.wind.value * 1.6) * 0.055 - Math.cos(z0 * 0.24 + shared.wind.value * 1.2) * 0.045;
       }
       a.needsUpdate = true;
       water.geometry.computeVertexNormals();
@@ -705,6 +706,7 @@ export async function startCarGame() {
   let boostEnergy = 100;
   let driftTime = 0;
   let elapsed = 0;
+  let nextBestSave = 25;
   let cameraMode = 0;
   let quality = safeStorageGet("forestline-quality", "balanced") || "balanced";
   const qualityHeights = { high: 1.5, balanced: 1.25, battery: 0.95 };
@@ -859,6 +861,7 @@ export async function startCarGame() {
     yaw = 0;
     speed = 0;
     totalDistance = 0;
+    nextBestSave = 25;
     accumulator = 0;
     input.reset();
   }
@@ -1015,7 +1018,10 @@ export async function startCarGame() {
     }
     if (totalDistance > bestDistance) {
       bestDistance = totalDistance;
-      if (Math.floor(bestDistance) % 25 === 0) safeStorageSet("forestline-best-distance", String(bestDistance));
+      if (bestDistance >= nextBestSave) {
+        safeStorageSet("forestline-best-distance", String(bestDistance));
+        nextBestSave = Math.floor(bestDistance / 25 + 1) * 25;
+      }
     }
     audio.update(speed, driftTime > 0.06, boosting);
     renderHud();
@@ -1121,6 +1127,8 @@ export async function startCarGame() {
       world.dispose();
       shared.dispose();
       performanceUI.dispose();
+      rainGeo.dispose();
+      rainGroup.material.dispose();
       disposeObject(carRoot);
       if (importedMap) disposeObject(importedMap);
       environment.dispose();
