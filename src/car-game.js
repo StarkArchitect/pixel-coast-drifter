@@ -1037,6 +1037,7 @@ export async function startCarGame() {
   let driftScore = Number(safeStorageGet("forestline-drift-score", "0")) || 0;
   let driftSaveAt = Math.floor(driftScore / 100) * 100 + 100;
   let quality = safeStorageGet("forestline-quality", "balanced") || "balanced";
+  let timeOfDay = safeStorageGet("forestline-time", "DAY") || "DAY";
   const qualityHeights = { high: 1.5, balanced: 1.25, battery: 0.95 };
   let carWheels = [];
   let waterMeshes = [];
@@ -1055,10 +1056,47 @@ export async function startCarGame() {
   carContactShadow.rotation.x = -Math.PI / 2;
   carContactShadow.position.set(0, 0.012, 0);
   carRoot.add(carContactShadow);
+  const headlightRig = new THREE.Group();
+  const headlights = [];
+  for (const x of [-0.62, 0.62]) {
+    const lamp = new THREE.SpotLight(0xd7eaff, 0, 48, Math.PI / 7, 0.72, 1.7);
+    lamp.position.set(x, 0.72, 1.9);
+    const target = new THREE.Object3D();
+    target.position.set(x * 1.3, 0.2, 34);
+    lamp.target = target;
+    headlightRig.add(lamp, target);
+    headlights.push(lamp);
+  }
+  carRoot.add(headlightRig);
   scene.add(carRoot);
 
   function setStatus(message) {
     if (status) status.textContent = message;
+  }
+  function applyTimeOfDay(mode) {
+    const presets = {
+      DAY: { elevation: 49, azimuth: 42, sun: 3.45, hemi: 1.5, fill: 0.82, sky: 0x89b4c9, fog: 0xaac0b8, fogDensity: 0.00085, turbidity: 3.4, rayleigh: 2.5, headlight: 0 },
+      GOLDEN: { elevation: 13, azimuth: 55, sun: 4.0, hemi: 1.0, fill: 0.45, sky: 0xd49a70, fog: 0xd2a987, fogDensity: 0.00115, turbidity: 7.5, rayleigh: 1.45, headlight: 0 },
+      DAWN: { elevation: 5, azimuth: 120, sun: 2.4, hemi: 0.92, fill: 0.7, sky: 0x9b9fb4, fog: 0xb4a2a0, fogDensity: 0.0014, turbidity: 9, rayleigh: 1.2, headlight: 0.8 },
+      NIGHT: { elevation: -7, azimuth: 40, sun: 0.12, hemi: 0.42, fill: 0.28, sky: 0x101c32, fog: 0x172238, fogDensity: 0.00125, turbidity: 15, rayleigh: 0.45, headlight: 24 }
+    };
+    const preset = presets[mode] || presets.DAY;
+    const phi = THREE.MathUtils.degToRad(90 - preset.elevation);
+    const theta = THREE.MathUtils.degToRad(preset.azimuth);
+    const direction = new THREE.Vector3().setFromSphericalCoords(1, phi, theta);
+    sun.position.copy(direction).multiplyScalar(100);
+    skyUniforms.sunPosition.value.copy(direction);
+    skyUniforms.turbidity.value = preset.turbidity;
+    skyUniforms.rayleigh.value = preset.rayleigh;
+    scene.background.set(preset.sky);
+    scene.fog.color.set(preset.fog);
+    scene.fog.density = preset.fogDensity;
+    hemi.intensity = preset.hemi;
+    fill.intensity = preset.fill;
+    sun.intensity = preset.sun;
+    headlights.forEach((lamp) => { lamp.intensity = preset.headlight; });
+    timeOfDay = mode;
+    safeStorageSet("forestline-time", mode);
   }
   function addFallbackCar() {
     if (currentCar) {
@@ -1290,6 +1328,9 @@ export async function startCarGame() {
     input.reset();
   });
   byId("quality-select").value = quality;
+  byId("time-select").value = timeOfDay;
+  applyTimeOfDay(timeOfDay);
+  byId("time-select").addEventListener("change", (event) => applyTimeOfDay(event.target.value));
   byId("quality-select").addEventListener("change", (event) => {
     quality = event.target.value;
     safeStorageSet("forestline-quality", quality);
@@ -1582,6 +1623,9 @@ export async function startCarGame() {
       disposeObject(carRoot);
       carContactShadow.geometry.dispose();
       carContactShadow.material.dispose();
+      headlightRig.traverse((node) => {
+        if (node.isSpotLight) node.dispose?.();
+      });
       if (importedMap) disposeObject(importedMap);
       environment?.dispose();
       renderer.dispose();
