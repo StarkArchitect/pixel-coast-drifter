@@ -437,7 +437,7 @@ function makePerformance(renderer) {
 
 function createInfiniteWorld(scene, physicsWorld, shared) {
   const chunks = new Map();
-  const waterMaterials = [];
+  const waterMaterials = new Map();
   function createChunk(index) {
     const startZ = index * CHUNK_LENGTH;
     const group = new THREE.Group();
@@ -451,7 +451,7 @@ function createInfiniteWorld(scene, physicsWorld, shared) {
     if (index % 4 === 2 || index % 5 === 4) {
       const water = createWater(startZ, shared);
       group.add(water);
-      waterMaterials.push(water);
+      waterMaterials.set(index, water);
     }
     scene.add(group);
     const roadVertices = road.geometry.attributes.position.array;
@@ -476,6 +476,7 @@ function createInfiniteWorld(scene, physicsWorld, shared) {
       if (index < current - CHUNK_BACK - 1 || index > current + CHUNK_AHEAD + 1) {
         physicsWorld.removeRigidBody(chunk.roadBody);
         physicsWorld.removeRigidBody(chunk.groundBody);
+        waterMaterials.delete(index);
         scene.remove(chunk.group);
         chunks.delete(index);
       }
@@ -484,7 +485,7 @@ function createInfiniteWorld(scene, physicsWorld, shared) {
   function update(dt, z) {
     shared.wind.value += dt;
     ensure(z);
-    for (const water of waterMaterials) {
+    for (const water of waterMaterials.values()) {
       const a = water.geometry.attributes.position;
       const arr = a.array;
       for (let i = 0; i < arr.length; i += 3) {
