@@ -1444,9 +1444,9 @@ export async function startCarGame() {
       const backX = Math.sin(orbitHeading);
       const backZ = Math.cos(orbitHeading);
       cameraDesired.set(
-        p.x - backX * dist + rightX * sideOffset,
+        p.x - backX * dist + Math.cos(orbitHeading) * sideOffset,
         p.y + height + cameraOrbitPitch * dist,
-        p.z - backZ * dist + rightZ * sideOffset
+        p.z - backZ * dist - Math.sin(orbitHeading) * sideOffset
       );
       const groundAhead = terrainHeight(cameraDesired.x, cameraDesired.z);
       cameraDesired.y = Math.max(cameraDesired.y, groundAhead + (cameraMode === 1 ? 3.2 : 2.1));
@@ -1472,6 +1472,36 @@ export async function startCarGame() {
     }
     attr.needsUpdate = true;
   }
+  let cameraDragPointer = null;
+  let cameraDragX = 0;
+  let cameraDragY = 0;
+  const onCameraPointerDown = (event) => {
+    if (!started || paused || cameraMode === 2) return;
+    if (event.clientY < 100 || event.clientY > window.innerHeight - 170) return;
+    if (event.clientX < window.innerWidth * 0.22 || event.clientX > window.innerWidth * 0.78) return;
+    cameraDragPointer = event.pointerId;
+    cameraDragX = event.clientX;
+    cameraDragY = event.clientY;
+    renderer.domElement.setPointerCapture(event.pointerId);
+  };
+  const onCameraPointerMove = (event) => {
+    if (event.pointerId !== cameraDragPointer) return;
+    const dx = event.clientX - cameraDragX;
+    const dy = event.clientY - cameraDragY;
+    cameraDragX = event.clientX;
+    cameraDragY = event.clientY;
+    cameraOrbitYaw = clamp(cameraOrbitYaw - dx * 0.004, -0.82, 0.82);
+    cameraOrbitPitch = clamp(cameraOrbitPitch + dy * 0.0025, -0.18, 0.25);
+  };
+  const onCameraPointerRelease = (event) => {
+    if (event.pointerId === cameraDragPointer) cameraDragPointer = null;
+  };
+  renderer.domElement.addEventListener("pointerdown", onCameraPointerDown);
+  renderer.domElement.addEventListener("pointermove", onCameraPointerMove);
+  renderer.domElement.addEventListener("pointerup", onCameraPointerRelease);
+  renderer.domElement.addEventListener("pointercancel", onCameraPointerRelease);
+  renderer.domElement.addEventListener("lostpointercapture", onCameraPointerRelease);
+
   function resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, qualityHeights[quality] || 1.25);
     renderer.setPixelRatio(Math.min(dpr, 1.5));
@@ -1558,6 +1588,11 @@ export async function startCarGame() {
       renderer.domElement.remove();
       draco.dispose();
       physicsWorld.free();
+      renderer.domElement.removeEventListener("pointerdown", onCameraPointerDown);
+      renderer.domElement.removeEventListener("pointermove", onCameraPointerMove);
+      renderer.domElement.removeEventListener("pointerup", onCameraPointerRelease);
+      renderer.domElement.removeEventListener("pointercancel", onCameraPointerRelease);
+      renderer.domElement.removeEventListener("lostpointercapture", onCameraPointerRelease);
       window.removeEventListener("resize", resize);
     }
   };
