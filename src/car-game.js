@@ -991,6 +991,10 @@ export async function startCarGame() {
         scene.remove(importedMap);
         disposeObject(importedMap);
       }
+      // This supplied Sketchfab scene is Z-up (its road plane has near-constant Z).
+      // Convert it to Three.js Y-up before calculating world bounds and scaling.
+      root.rotation.x = -Math.PI / 2;
+      root.updateMatrixWorld(true);
       const bounds = new THREE.Box3().setFromObject(root);
       const size = new THREE.Vector3();
       const center = new THREE.Vector3();
