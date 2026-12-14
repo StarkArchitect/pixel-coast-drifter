@@ -1361,6 +1361,67 @@ export async function startCarGame() {
   rainGroup.visible = false;
   scene.add(rainGroup);
 
+  // Preallocated boost / drift dust particles: no per-frame mesh or geometry creation.
+  const trailCount = 112;
+  const trailPositions = new Float32Array(trailCount * 3);
+  const trailColors = new Float32Array(trailCount * 3);
+  const trailVelocity = new Float32Array(trailCount * 3);
+  const trailLife = new Float32Array(trailCount);
+  const trailGeo = new THREE.BufferGeometry();
+  const trailPositionAttr = new THREE.BufferAttribute(trailPositions, 3).setUsage(THREE.DynamicDrawUsage);
+  const trailColorAttr = new THREE.BufferAttribute(trailColors, 3).setUsage(THREE.DynamicDrawUsage);
+  trailGeo.setAttribute("position", trailPositionAttr);
+  trailGeo.setAttribute("color", trailColorAttr);
+  const trailMat = new THREE.PointsMaterial({
+    color: 0xffffff, size: 0.25, vertexColors: true,
+    transparent: true, opacity: 0.76, depthWrite: false,
+    blending: THREE.AdditiveBlending, sizeAttenuation: true
+  });
+  const trailPoints = new THREE.Points(trailGeo, trailMat);
+  trailPoints.frustumCulled = false;
+  scene.add(trailPoints);
+  const trailRng = seeded(78129);
+  let trailCursor = 0;
+
+  function updateCarEffects(dt) {
+    const p = playerBody.translation();
+    const emitting = boostingActive || driftTime > 0.08 || (offroadActive && Math.abs(speed) > 9);
+    const spawnCount = boostingActive ? 4 : driftTime > 0.08 ? 2 : offroadActive && Math.abs(speed) > 9 ? 1 : 0;
+    if (emitting) {
+      for (let n = 0; n < spawnCount; n++) {
+        const i = trailCursor++ % trailCount;
+        const sideOffset = (trailRng() - 0.5) * 1.45;
+        const backOffset = 2.05 + trailRng() * 0.7;
+        trailPositions[i * 3] = p.x - forward.x * backOffset + side.x * sideOffset;
+        trailPositions[i * 3 + 1] = p.y + 0.18 + trailRng() * 0.48;
+        trailPositions[i * 3 + 2] = p.z - forward.z * backOffset + side.z * sideOffset;
+        const thrust = boostingActive ? 1.8 : 0.8;
+        trailVelocity[i * 3] = -forward.x * (thrust + trailRng() * 1.5) + side.x * (trailRng() - 0.5) * 2.8;
+        trailVelocity[i * 3 + 1] = 0.5 + trailRng() * 1.5;
+        trailVelocity[i * 3 + 2] = -forward.z * (thrust + trailRng() * 1.5) + side.z * (trailRng() - 0.5) * 2.8;
+        trailLife[i] = 0.55 + trailRng() * 0.5;
+      }
+    }
+    for (let i = 0; i < trailCount; i++) {
+      if (trailLife[i] <= 0) {
+        trailColors[i * 3] = trailColors[i * 3 + 1] = trailColors[i * 3 + 2] = 0;
+        continue;
+      }
+      trailLife[i] -= dt;
+      const fade = Math.max(0, trailLife[i] / 1.05);
+      trailPositions[i * 3] += trailVelocity[i * 3] * dt;
+      trailPositions[i * 3 + 1] += trailVelocity[i * 3 + 1] * dt;
+      trailPositions[i * 3 + 2] += trailVelocity[i * 3 + 2] * dt;
+      trailVelocity[i * 3 + 1] -= 2.6 * dt;
+      const boostColor = boostingActive;
+      trailColors[i * 3] = fade * (boostColor ? 0.42 : 0.58);
+      trailColors[i * 3 + 1] = fade * (boostColor ? 0.70 : 0.40);
+      trailColors[i * 3 + 2] = fade * (boostColor ? 1.0 : 0.22);
+    }
+    trailPositionAttr.needsUpdate = true;
+    trailColorAttr.needsUpdate = true;
+  }
+
   function updatePhysics(dt) {
     const control = input.read();
     const p = playerBody.translation();
@@ -1589,6 +1650,7 @@ export async function startCarGame() {
       }
       world.update(delta, playerBody.translation().z);
       updateCarVisual(delta);
+      updateCarEffects(delta);
       updateRain(delta);
       updateCamera(delta || 0.016);
     } else {
@@ -1620,6 +1682,8 @@ export async function startCarGame() {
       performanceUI.dispose();
       rainGeo.dispose();
       rainGroup.material.dispose();
+      trailGeo.dispose();
+      trailMat.dispose();
       disposeObject(carRoot);
       carContactShadow.geometry.dispose();
       carContactShadow.material.dispose();
