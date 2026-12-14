@@ -8,57 +8,52 @@ Target: iPhone Safari in landscape, plus desktop browsers
 
 ## Current release direction
 
-The old Pixel Coast Drifter / Island World experience has been replaced at the root route by **Forestline — Infinite Drive**. The previous `public/island-world/` page is removed. GitHub Pages remains the intended free host.
+The old Pixel Coast Drifter / Island World experience is replaced at the root route by **Forestline — Infinite Drive**. The game remains a free GitHub Pages PWA.
 
-## Implemented in this release
+## Current gameplay systems
 
-- Three.js 0.187.0 WebGL renderer with capped DPR (maximum 1.5), ACES filmic tone mapping and PMREM room environment.
-- Infinite procedural dirt-road chunks. The game creates chunks ahead of the vehicle, removes chunks behind it, and updates the Rapier colliders with the streamed world.
-- Rapier 3D 0.21.0 rigid-body chassis, fixed 60 Hz physics step, road trimesh colliders, off-road grip and arcade drift/boost.
-- Built-in Porsche-style fallback vehicle and import support for the owner-supplied Porsche GLB.
-- Import support for the owner-supplied forest environment GLB. A loaded forest environment is positioned as a scenic world layer; the generated continuous roadway remains the endless gameplay surface.
-- Instanced trunks, crowns, rocks, clouds, plus procedural terrain and a textured dirt road.
-- Animated vertex-displaced water on selected roadside chunks.
-- Clear/mist/rain weather settings, procedural rain particles, fog and multi-light outdoor setup.
-- Chase/close/far cameras, touch joystick, throttle, brake/reverse, handbrake, boost and desktop keyboard input.
-- HUD with speed, gear, distance and best distance; camera/reset/settings controls.
-- Gesture-started synthesized WebAudio engine tone.
-- Stats.js FPS panel and a one-second diagnostic summary of renderer calls/triangles plus geometry and texture memory counts.
-- Performance panel toggle and `?debug=1` console output.
-- PWA manifest, renamed icon and versioned network-first service worker cache.
+- Three.js 0.187.0 WebGL renderer, capped device pixel ratio, ACES filmic tone mapping and a physical sky.
+- Infinite procedural dirt-road chunks, recycled behind the player.
+- Rapier fixed-step rigid body, road trimesh and terrain trimesh colliders; the previous flat ground collider has been removed.
+- Road-tangent steering and lateral-velocity correction to keep the car aligned through curves, with off-road drag and recovery.
+- Imported Porsche GLB support with an explicit heading offset separate from the fallback vehicle; wheel-like parts animate best-effort.
+- Imported forest map support. Since the source GLB is a complete large environment rather than a small road tile, it is scaled and placed as a roadside vista, away from the active infinite road.
+- Layered instanced spruce trees, broadleaf canopy clusters, trunks, grass clumps, bushes, rocks and moving clouds.
+- Wind animation on tree canopies; improved terrain mesh detail and grass roadside fill.
+- Animated roadside water via GPU vertex displacement.
+- Atmospheric sky scattering, fog, clear/mist/rain weather, and a lightweight car contact shadow.
+- Chase, close and far camera views, with terrain clearance to reduce camera clipping through the ground and trees.
+- iPhone multi-touch steering, throttle, brake/reverse, handbrake and boost; keyboard controls on desktop.
+- Speed/gear/distance HUD, pause, restart, reset, camera and settings.
+- Synthesized engine audio, Stats.js overlay and one-second renderer diagnostics.
+- PWA manifest, app icon and versioned network-first service worker.
 
-## Imported model inspection and optimization
+## Model assets
 
-- Porsche 911: 74,151,648 bytes source → 14,908,932 bytes optimized GLB (79.9% reduction); 75 meshes, 241,260 triangles; 1024 px maximum embedded image dimension.
-- Forest environment: 123,084,444 bytes source → 51,456,744 bytes optimized GLB (58.2% reduction); 27 meshes, 341,109 triangles; 768 px maximum embedded image dimension.
-- Gzip downloads are provided separately in the delivery: approximately 11 MiB for the Porsche and 29 MiB for the forest.
-- No Draco or Meshopt geometry compression is introduced into these optimized assets; the loader is nevertheless configured with the corresponding loader/decoder hooks for compatible user-selected GLBs.
-- Shinobi: 59,609,560 bytes source, 9 meshes, 985,298 triangles, no skins and no animation clips. Deferred from the mobile driving scene; rigging and geometry reduction are prerequisites for a passenger animation.
+- Porsche 911 (930) Turbo — user-supplied CC BY 4.0 model by Lionsharp Studios, optimized to a 1024 px maximum texture dimension and imported locally from Files.
+- Dirt Road Through Forest — user-supplied CC BY 4.0 model by 99.Miles, optimized to a 768 px maximum embedded image dimension and imported locally as a roadside vista.
+- Purple-haired shinobi — user-supplied CC BY 4.0 model by Sara Marin; excluded from driving runtime because it is very dense and has no rig/animation clips.
 
-The imported forest is a whole environment, not a small repeating road tile. The endless drive surface is procedural; the imported map is loaded as a static scenery layer rather than duplicated as a 117 MiB world tile.
+See [CREDITS.md](../CREDITS.md).
 
-## Known limits
+## Important limitations / verification status
 
-- The vehicle uses an arcade-tuned Rapier rigid-body controller, not a full raycast wheel/suspension drivetrain.
-- The uploaded Porsche has no animation clips. Wheel-like nodes are detected heuristically; if the source model's hierarchy differs, some wheel parts may not animate correctly.
-- The forest model requires the player to import the optimized file from the iPhone Files picker. It is not embedded in the GitHub Pages bundle because the original owner uploads are not stored in this repository.
-- The generated endless road is procedural and is not extracted from the supplied forest GLB road mesh.
-- Water uses animated vertex displacement and physically based shading; it is not a full FFT ocean/refraction/caustics simulation.
-- Post-processing passes are not used in the initial mobile build; real-time shadow maps are disabled.
-- iPhone Safari runtime, touch gameplay, model import and actual FPS have not yet been verified on a physical device.
+- Vehicle dynamics are an arcade-tuned rigid-body road-follow controller, not a full four-wheel suspension, tire-force and drivetrain simulation.
+- The imported Porsche does not contain glTF animation clips. Wheel nodes are detected heuristically and their rotation remains best-effort.
+- The uploaded forest GLB is a full scene, not a modular road segment. The infinite drive surface remains procedural, and the imported forest is used as a distant roadside setpiece.
+- Water is a lightweight animated shader, not a full FFT/refraction/caustics simulation.
+- Full real-time shadow maps and expensive screen-space post-processing remain disabled for the iPhone performance budget.
+- GitHub Actions production build and Pages deploy are verified for the latest visual/physics revision.
+- Physical iPhone Safari handling, imported-model orientation and actual FPS still require hands-on playtesting. No FPS claim is made without that test.
 - No native .ipa is produced.
 
-## Dependency versions
+## Performance approach
 
-| Dependency | Pinned |
-|---|---|
-| Three.js | 0.187.0 |
-| Rapier 3D compat | 0.21.0 |
-| Vite | 8.4.0 |
-| Node in CI | 24 |
-| Capacitor | 8.3.7 |
-
-## Release verification
-
-Awaiting the GitHub Actions build and GitHub Pages deploy for this commit. A successful Vite build proves bundle compilation only; it does not prove iPhone runtime or frame rate.
+- Instanced vegetation and shared tree geometries.
+- Recycled road chunks with resource disposal.
+- Device pixel ratio capped at 1.5.
+- Fixed 60 Hz physics simulation and bounded catch-up steps.
+- HUD updates throttled to 10 Hz.
+- Water and foliage movement performed in GPU vertex shaders.
+- Stats.js and once-per-second renderer metrics available from PERF.
 
