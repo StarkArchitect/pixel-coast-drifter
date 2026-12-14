@@ -439,7 +439,12 @@ function makePerformance(renderer) {
     panel,
     update() { stats.begin(); },
     afterRender() { afterRender(); stats.end(); },
-    toggle() { panel?.classList.toggle("is-hidden"); },
+    toggle() {
+      panel?.classList.toggle("is-hidden");
+      stats.dom.classList.toggle("is-hidden");
+      const button = document.getElementById("perf-toggle");
+      button?.setAttribute("aria-expanded", String(!panel?.classList.contains("is-hidden")));
+    },
     dispose() { stats.dom.remove(); }
   };
 }
@@ -945,6 +950,7 @@ export async function startCarGame() {
   function setDriving(active) {
     hud.classList.toggle("is-hidden", !active);
     controls.classList.toggle("is-hidden", !active);
+    byId("pause-drive").classList.toggle("is-hidden", !active);
     byId("bottom-tools").classList.toggle("is-hidden", !active);
     startScreen.classList.toggle("is-hidden", active);
     if (active) {
