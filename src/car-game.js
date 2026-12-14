@@ -1,0 +1,1129 @@
+// src/car-game.js - Forestline Infinite Drive: iPhone-first Three.js and Rapier driving game.
+import * as THREE from "three";
+import RAPIER from "@dimforge/rapier3d-compat";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
+import Stats from "three/addons/libs/stats.module.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+
+const FIXED_DT = 1 / 60;
+const CHUNK_LENGTH = 100;
+const CHUNK_BACK = 2;
+const CHUNK_AHEAD = 7;
+const ROAD_WIDTH = 7.4;
+const CAR_LENGTH = 4.5;
+const CAR_WIDTH = 2.05;
+
+const clamp = THREE.MathUtils.clamp;
+const smooth = (a, b, v) => {
+  const t = clamp((v - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+function seeded(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+function roadCenter(z) {
+  return Math.sin(z * 0.0032) * 16 + Math.sin(z * 0.0105 + 0.8) * 5.2 + Math.sin(z * 0.0011) * 12;
+}
+function roadSlope(z) {
+  const e = 0.5;
+  return (roadCenter(z + e) - roadCenter(z - e)) / (2 * e);
+}
+function terrainHeight(x, z) {
+  return -0.58
+    + Math.sin(x * 0.032 + z * 0.004) * 1.05
+    + Math.cos(z * 0.017 - x * 0.014) * 0.7
+    + Math.sin(x * 0.008 + z * 0.008) * 1.8;
+}
+function roadHeight(z) {
+  return terrainHeight(roadCenter(z), z) + 0.38;
+}
+function worldPosition(x, z, yOffset = 0) {
+  return new THREE.Vector3(x, terrainHeight(x, z) + yOffset, z);
+}
+function disposeObject(root) {
+  if (!root) return;
+  const geometries = new Set();
+  const materials = new Set();
+  const textures = new Set();
+  root.traverse((node) => {
+    if (node.geometry) geometries.add(node.geometry);
+    const mats = Array.isArray(node.material) ? node.material : node.material ? [node.material] : [];
+    for (const mat of mats) {
+      materials.add(mat);
+      for (const value of Object.values(mat)) {
+        if (value && value.isTexture) textures.add(value);
+      }
+    }
+  });
+  for (const tex of textures) tex.dispose();
+  for (const mat of materials) mat.dispose();
+  for (const geo of geometries) geo.dispose();
+}
+
+function makeDirtTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 512;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#66503b";
+  ctx.fillRect(0, 0, 512, 512);
+  const rng = seeded(92731);
+  for (let i = 0; i < 23000; i++) {
+    const v = Math.floor(54 + rng() * 90);
+    ctx.fillStyle = "rgba(" + v + "," + Math.floor(v * 0.79) + "," + Math.floor(v * 0.58) + "," + (0.04 + rng() * 0.16) + ")";
+    const r = 0.3 + rng() * 2.8;
+    ctx.beginPath();
+    ctx.ellipse(rng() * 512, rng() * 512, r * 1.8, r, rng() * 3.14, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (let i = 0; i < 55; i++) {
+    ctx.strokeStyle = "rgba(30,24,18," + (0.025 + rng() * 0.055) + ")";
+    ctx.lineWidth = 1 + rng() * 3;
+    ctx.beginPath();
+    const x = rng() * 512;
+    ctx.moveTo(x, 0);
+    ctx.bezierCurveTo(x + (rng() - 0.5) * 70, 150, x + (rng() - 0.5) * 80, 350, x + (rng() - 0.5) * 60, 512);
+    ctx.stroke();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(2, 9);
+  texture.anisotropy = 4;
+  return texture;
+}
+
+function makeGroundMaterial() {
+  return new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, side: THREE.DoubleSide });
+}
+
+function makeWindMaterial(material, timeUniform) {
+  const previous = material.onBeforeCompile;
+  material.onBeforeCompile = (shader) => {
+    if (previous) previous(shader);
+    shader.uniforms.uForestWind = timeUniform;
+    shader.vertexShader = shader.vertexShader.replace(
+      "#include <common>",
+      "#include <common>\nuniform float uForestWind;"
+    );
+    shader.vertexShader = shader.vertexShader.replace(
+      "#include <begin_vertex>",
+      "#include <begin_vertex>\nfloat windWeight = smoothstep(0.0, 4.0, position.y);\ntransformed.x += sin(uForestWind * 1.35 + position.x * 0.7 + position.z * 0.22) * 0.11 * windWeight;"
+    );
+  };
+  material.customProgramCacheKey = () => "forestline-wind-v1";
+  return material;
+}
+
+function makeRoadMesh(startZ, material) {
+  const divisions = 52;
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  for (let i = 0; i <= divisions; i++) {
+    const z = startZ + CHUNK_LENGTH * i / divisions;
+    const cx = roadCenter(z);
+    const dx = roadSlope(z);
+    const inv = 1 / Math.sqrt(dx * dx + 1);
+    const sideX = inv;
+    const sideZ = -dx * inv;
+    const half = ROAD_WIDTH * 0.5;
+    const y = roadHeight(z);
+    positions.push(cx - sideX * half, y, z - sideZ * half);
+    positions.push(cx + sideX * half, y, z + sideZ * half);
+    uvs.push(0, i / divisions * 8, 1, i / divisions * 8);
+    if (i < divisions) {
+      const a = i * 2;
+      indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return new THREE.Mesh(geo, material);
+}
+function makeRutMesh(startZ, material) {
+  const positions = [];
+  const indices = [];
+  const steps = 40;
+  for (let i = 0; i <= steps; i++) {
+    const z = startZ + CHUNK_LENGTH * i / steps;
+    const cx = roadCenter(z);
+    const slope = roadSlope(z);
+    const sideX = 1 / Math.sqrt(slope * slope + 1);
+    const sideZ = -slope * sideX;
+    const y = roadHeight(z) + 0.018;
+    for (const offset of [-0.9, 0.9]) {
+      positions.push(cx + sideX * offset - 0.1 * sideX, y, z + sideZ * offset - 0.1 * sideZ);
+      positions.push(cx + sideX * offset + 0.1 * sideX, y, z + sideZ * offset + 0.1 * sideZ);
+    }
+    if (i < steps) {
+      const a = i * 4;
+      indices.push(a, a + 4, a + 1, a + 1, a + 4, a + 5);
+      indices.push(a + 2, a + 6, a + 3, a + 3, a + 6, a + 7);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return new THREE.Mesh(geo, material);
+}
+
+function makeTerrain(startZ, material) {
+  const nx = 28, nz = 18;
+  const positions = [], colors = [], indices = [];
+  const color = new THREE.Color();
+  for (let iz = 0; iz <= nz; iz++) {
+    const z = startZ + CHUNK_LENGTH * iz / nz;
+    for (let ix = 0; ix <= nx; ix++) {
+      const x = -132 + 264 * ix / nx;
+      const y = terrainHeight(x, z);
+      positions.push(x, y, z);
+      const d = Math.abs(x - roadCenter(z));
+      if (d < 5.8) color.set(0x786449);
+      else if (y > 1.2) color.set(0x526b4b);
+      else if (d > 48) color.set(0x354c3e);
+      else color.set(0x57734b);
+      const variation = 0.92 + ((ix * 13 + iz * 19) % 9) * 0.018;
+      colors.push(color.r * variation, color.g * variation, color.b * variation);
+      if (ix < nx && iz < nz) {
+        const a = iz * (nx + 1) + ix;
+        const b = a + 1;
+        const c = a + nx + 1;
+        const d0 = c + 1;
+        indices.push(a, c, b, b, c, d0);
+      }
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return new THREE.Mesh(geo, material);
+}
+
+function createForestInstances(group, startZ, shared, chunkIndex) {
+  const rng = seeded(48193 + chunkIndex * 7919);
+  const dummy = new THREE.Object3D();
+  const treeCount = 70;
+  const trunks = new THREE.InstancedMesh(shared.trunkGeo, shared.trunkMat, treeCount);
+  const crowns = new THREE.InstancedMesh(shared.crownGeo, shared.crownMat, treeCount);
+  const rocks = new THREE.InstancedMesh(shared.rockGeo, shared.rockMat, 24);
+  trunks.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+  crowns.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+  rocks.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+  for (let i = 0; i < treeCount; i++) {
+    const z = startZ + rng() * CHUNK_LENGTH;
+    const side = rng() > 0.5 ? 1 : -1;
+    const x = roadCenter(z) + side * (8.5 + rng() * 26);
+    const y = terrainHeight(x, z);
+    const scale = 0.78 + rng() * 1.05;
+    const rot = rng() * Math.PI * 2;
+    dummy.position.set(x, y + 1.1 * scale, z);
+    dummy.rotation.set(0, rot, 0);
+    dummy.scale.set(scale, scale, scale);
+    dummy.updateMatrix();
+    trunks.setMatrixAt(i, dummy.matrix);
+    dummy.position.set(x, y + 3.25 * scale, z);
+    dummy.scale.set(scale * (0.9 + rng() * 0.3), scale, scale * (0.9 + rng() * 0.3));
+    dummy.updateMatrix();
+    crowns.setMatrixAt(i, dummy.matrix);
+    const tint = new THREE.Color().setHSL(0.28 + rng() * 0.08, 0.24 + rng() * 0.19, 0.25 + rng() * 0.16);
+    crowns.setColorAt(i, tint);
+  }
+  for (let i = 0; i < 24; i++) {
+    const z = startZ + rng() * CHUNK_LENGTH;
+    const side = rng() > 0.5 ? 1 : -1;
+    const x = roadCenter(z) + side * (5.2 + rng() * 8.5);
+    dummy.position.set(x, terrainHeight(x, z) + 0.35, z);
+    dummy.scale.set(0.35 + rng() * 1.1, 0.25 + rng() * 0.75, 0.35 + rng() * 1.2);
+    dummy.rotation.set(rng(), rng() * Math.PI, rng());
+    dummy.updateMatrix();
+    rocks.setMatrixAt(i, dummy.matrix);
+  }
+  trunks.instanceMatrix.needsUpdate = true;
+  crowns.instanceMatrix.needsUpdate = true;
+  rocks.instanceMatrix.needsUpdate = true;
+  group.add(trunks, crowns, rocks);
+  return [trunks, crowns, rocks];
+}
+
+function createWater(startZ, shared) {
+  const geo = new THREE.PlaneGeometry(30, 68, 40, 28);
+  geo.rotateX(-Math.PI / 2);
+  const mesh = new THREE.Mesh(geo, shared.waterMat);
+  mesh.position.set(roadCenter(startZ + 50) + 42, -0.32, startZ + 50);
+  mesh.userData.water = true;
+  return mesh;
+}
+
+function createCarFallback() {
+  const car = new THREE.Group();
+  car.name = "Porsche-style fallback";
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(2.02, 0.48, 4.2, 4, 2, 6),
+    new THREE.MeshPhysicalMaterial({ color: 0x9f1b23, metalness: 0.7, roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.12 })
+  );
+  body.position.y = 0.38;
+  car.add(body);
+  const bonnet = new THREE.Mesh(
+    new THREE.BoxGeometry(1.9, 0.22, 1.15),
+    new THREE.MeshPhysicalMaterial({ color: 0xba3036, metalness: 0.62, roughness: 0.24, clearcoat: 1 })
+  );
+  bonnet.position.set(0, 0.62, -1.35);
+  car.add(bonnet);
+  const cabin = new THREE.Mesh(
+    new THREE.BoxGeometry(1.48, 0.68, 1.9),
+    new THREE.MeshPhysicalMaterial({ color: 0x1a2a34, metalness: 0.52, roughness: 0.13, transmission: 0.08, clearcoat: 1 })
+  );
+  cabin.position.set(0, 0.9, 0.18);
+  car.add(cabin);
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.13, 1.22), new THREE.MeshPhysicalMaterial({ color: 0x8f151e, metalness: 0.65, roughness: 0.2, clearcoat: 1 }));
+  roof.position.set(0, 1.29, 0.2);
+  car.add(roof);
+  const bumperMat = new THREE.MeshStandardMaterial({ color: 0x20272b, metalness: 0.65, roughness: 0.3 });
+  const bumper = new THREE.Mesh(new THREE.BoxGeometry(2.08, 0.2, 0.22), bumperMat);
+  bumper.position.set(0, 0.18, -2.07);
+  car.add(bumper);
+  const tireGeo = new THREE.CylinderGeometry(0.43, 0.43, 0.33, 24);
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x0c1012, roughness: 0.96 });
+  const rimGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.35, 18);
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0xb5b9b5, metalness: 0.85, roughness: 0.23 });
+  const wheels = [];
+  for (const x of [-1.02, 1.02]) {
+    for (const z of [-1.38, 1.42]) {
+      const wheel = new THREE.Group();
+      const tire = new THREE.Mesh(tireGeo, tireMat);
+      tire.rotation.z = Math.PI / 2;
+      const rim = new THREE.Mesh(rimGeo, rimMat);
+      rim.rotation.z = Math.PI / 2;
+      wheel.add(tire, rim);
+      wheel.position.set(x, 0.04, z);
+      car.add(wheel);
+      wheels.push(wheel);
+    }
+  }
+  for (const x of [-0.68, 0.68]) {
+    const headlight = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 8), new THREE.MeshBasicMaterial({ color: 0xfff1ca }));
+    headlight.scale.set(1.2, 0.65, 0.25);
+    headlight.position.set(x, 0.53, -2.12);
+    car.add(headlight);
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.13, 0.07), new THREE.MeshBasicMaterial({ color: 0x9e0b13 }));
+    tail.position.set(x, 0.51, 2.1);
+    car.add(tail);
+  }
+  const spoiler = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.1, 0.28), bumperMat);
+  spoiler.position.set(0, 0.83, 1.95);
+  car.add(spoiler);
+  return { root: car, wheels };
+}
+
+function loadCompressedGLB(file, loader) {
+  return file.arrayBuffer().then(async (raw) => {
+    let data = raw;
+    if (file.name.toLowerCase().endsWith(".gz")) {
+      if (typeof DecompressionStream !== "function") throw new Error("This Safari version cannot unpack .gz models. Choose the .glb version instead.");
+      const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip"));
+      data = await new Response(stream).arrayBuffer();
+    }
+    return new Promise((resolve, reject) => loader.parse(data, "", resolve, reject));
+  });
+}
+
+function makeSharedWorld(renderer) {
+  const dirt = makeDirtTexture();
+  const groundMaterial = makeGroundMaterial();
+  const roadMaterial = new THREE.MeshStandardMaterial({ map: dirt, color: 0xc8b69a, roughness: 1, metalness: 0 });
+  const rutMaterial = new THREE.MeshBasicMaterial({ color: 0x362a22, transparent: true, opacity: 0.34, depthWrite: false });
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x514131, roughness: 1, flatShading: true });
+  const wind = { value: 0 };
+  const crownMat = makeWindMaterial(new THREE.MeshStandardMaterial({ color: 0x4e7650, roughness: 1, flatShading: true }), wind);
+  const rockMat = new THREE.MeshStandardMaterial({ color: 0x6a7162, roughness: 1, flatShading: true });
+  const waterMat = new THREE.MeshPhysicalMaterial({ color: 0x3b8f9a, roughness: 0.095, metalness: 0.16, clearcoat: 1, clearcoatRoughness: 0.08, transparent: false });
+  const trunkGeo = new THREE.CylinderGeometry(0.16, 0.27, 2.2, 7);
+  const crownGeo = new THREE.ConeGeometry(1.65, 4.2, 7, 2);
+  const rockGeo = new THREE.DodecahedronGeometry(1, 0);
+  const trunkMaterial = trunkMat;
+  const cloudMesh = new THREE.InstancedMesh(
+    new THREE.SphereGeometry(1.3, 8, 5),
+    new THREE.MeshBasicMaterial({ color: 0xf2eddf }),
+    36
+  );
+  const cloudRng = seeded(77031);
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < 36; i++) {
+    dummy.position.set((cloudRng() - 0.5) * 420, 48 + cloudRng() * 30, (cloudRng() - 0.5) * 1100);
+    dummy.scale.set(2 + cloudRng() * 5, 0.5 + cloudRng() * 1.2, 1.3 + cloudRng() * 3);
+    dummy.rotation.y = cloudRng() * Math.PI * 2;
+    dummy.updateMatrix();
+    cloudMesh.setMatrixAt(i, dummy.matrix);
+  }
+  return {
+    dirt, groundMaterial, roadMaterial, rutMaterial, trunkGeo, crownGeo, rockGeo,
+    trunkMat: trunkMaterial, crownMat, rockMat, waterMat, wind, cloudMesh,
+    dispose() {
+      dirt.dispose();
+      for (const obj of [groundMaterial, roadMaterial, rutMaterial, trunkMat, crownMat, rockMat, waterMat, cloudMesh.material]) obj.dispose();
+      for (const geo of [trunkGeo, crownGeo, rockGeo, cloudMesh.geometry]) geo.dispose();
+    }
+  };
+}
+
+function makePerformance(renderer) {
+  const stats = new Stats();
+  stats.showPanel(0);
+  stats.dom.className = "stats-js";
+  stats.dom.style.cssText = "position:fixed;left:12px;top:calc(12px + env(safe-area-inset-top));z-index:60;opacity:.82;pointer-events:none";
+  document.body.appendChild(stats.dom);
+  const panel = document.getElementById("perf-panel");
+  const rows = {
+    calls: document.getElementById("perf-calls"),
+    tris: document.getElementById("perf-tris"),
+    geo: document.getElementById("perf-geo"),
+    tex: document.getElementById("perf-tex"),
+    fps: document.getElementById("perf-fps")
+  };
+  let totalCalls = 0, totalTris = 0, frames = 0, peakCalls = 0, peakTris = 0;
+  let last = performance.now();
+  function afterRender() {
+    const info = renderer.info;
+    totalCalls += info.render.calls;
+    totalTris += info.render.triangles;
+    peakCalls = Math.max(peakCalls, info.render.calls);
+    peakTris = Math.max(peakTris, info.render.triangles);
+    frames++;
+    const now = performance.now();
+    if (now - last >= 1000) {
+      const report = {
+        fps: frames,
+        callsAverage: frames ? Math.round(totalCalls / frames) : 0,
+        callsPeak: peakCalls,
+        trianglesAverage: frames ? Math.round(totalTris / frames) : 0,
+        trianglesPeak: peakTris,
+        geometries: info.memory.geometries,
+        textures: info.memory.textures,
+        timestamp: new Date().toISOString()
+      };
+      if (rows.calls) rows.calls.textContent = report.callsAverage + " avg / " + report.callsPeak + " peak";
+      if (rows.tris) rows.tris.textContent = report.trianglesAverage.toLocaleString() + " avg";
+      if (rows.geo) rows.geo.textContent = String(report.geometries);
+      if (rows.tex) rows.tex.textContent = String(report.textures);
+      if (rows.fps) rows.fps.textContent = String(report.fps);
+      if (new URLSearchParams(location.search).get("debug") === "1") console.info("[FORESTLINE PERF]", report);
+      totalCalls = totalTris = frames = peakCalls = peakTris = 0;
+      last = now;
+    }
+  }
+  return {
+    stats,
+    panel,
+    update() { stats.begin(); },
+    afterRender() { afterRender(); stats.end(); },
+    toggle() { panel?.classList.toggle("is-hidden"); },
+    dispose() { stats.dom.remove(); }
+  };
+}
+
+function createInfiniteWorld(scene, physicsWorld, shared) {
+  const chunks = new Map();
+  const waterMaterials = [];
+  function createChunk(index) {
+    const startZ = index * CHUNK_LENGTH;
+    const group = new THREE.Group();
+    group.name = "road-chunk-" + index;
+    const terrain = makeTerrain(startZ, shared.groundMaterial);
+    group.add(terrain);
+    const road = makeRoadMesh(startZ, shared.roadMaterial);
+    group.add(road);
+    group.add(makeRutMesh(startZ, shared.rutMaterial));
+    createForestInstances(group, startZ, shared, index);
+    if (index % 4 === 2 || index % 5 === 4) {
+      const water = createWater(startZ, shared);
+      group.add(water);
+      waterMaterials.push(water);
+    }
+    scene.add(group);
+    const roadVertices = road.geometry.attributes.position.array;
+    const roadIndices = road.geometry.index.array;
+    const roadBody = physicsWorld.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    physicsWorld.createCollider(
+      RAPIER.ColliderDesc.trimesh(roadVertices, roadIndices).setFriction(1.15).setRestitution(0.0),
+      roadBody
+    );
+    const groundBody = physicsWorld.createRigidBody(
+      RAPIER.RigidBodyDesc.fixed().setTranslation(0, -1.35, startZ + CHUNK_LENGTH / 2)
+    );
+    physicsWorld.createCollider(RAPIER.ColliderDesc.cuboid(150, 0.4, CHUNK_LENGTH / 2).setFriction(0.8), groundBody);
+    chunks.set(index, { group, roadBody, groundBody });
+  }
+  function ensure(z) {
+    const current = Math.floor(z / CHUNK_LENGTH);
+    for (let i = current - CHUNK_BACK; i <= current + CHUNK_AHEAD; i++) {
+      if (!chunks.has(i)) createChunk(i);
+    }
+    for (const [index, chunk] of chunks) {
+      if (index < current - CHUNK_BACK - 1 || index > current + CHUNK_AHEAD + 1) {
+        physicsWorld.removeRigidBody(chunk.roadBody);
+        physicsWorld.removeRigidBody(chunk.groundBody);
+        scene.remove(chunk.group);
+        chunks.delete(index);
+      }
+    }
+  }
+  function update(dt, z) {
+    shared.wind.value += dt;
+    ensure(z);
+    for (const water of waterMaterials) {
+      const a = water.geometry.attributes.position;
+      const arr = a.array;
+      for (let i = 0; i < arr.length; i += 3) {
+        const x = arr[i], z0 = arr[i + 2];
+        arr[i + 1] = Math.sin(x * 0.45 + shared.wind.value * 1.6) * 0.055 + Math.cos(z0 * 0.24 + shared.wind.value * 1.2) * 0.045;
+      }
+      a.needsUpdate = true;
+      water.geometry.computeVertexNormals();
+    }
+    shared.cloudMesh.position.x += dt * 0.8;
+    if (shared.cloudMesh.position.x > 180) shared.cloudMesh.position.x = -180;
+  }
+  function dispose() {
+    for (const chunk of chunks.values()) {
+      physicsWorld.removeRigidBody(chunk.roadBody);
+      physicsWorld.removeRigidBody(chunk.groundBody);
+      scene.remove(chunk.group);
+      chunk.group.traverse((o) => { if (o.geometry && o.geometry !== shared.trunkGeo && o.geometry !== shared.crownGeo && o.geometry !== shared.rockGeo) o.geometry.dispose(); });
+    }
+    chunks.clear();
+  }
+  return { ensure, update, dispose, chunks };
+}
+
+function createAudio() {
+  let context = null, oscillator = null, engineGain = null, output = null;
+  let enabled = true, started = false;
+  async function start() {
+    if (started) {
+      if (context.state === "suspended") await context.resume();
+      return;
+    }
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    context = new Ctx();
+    output = context.createGain();
+    output.gain.value = enabled ? 0.42 : 0;
+    output.connect(context.destination);
+    oscillator = context.createOscillator();
+    oscillator.type = "sawtooth";
+    oscillator.frequency.value = 58;
+    const filter = context.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = 370;
+    engineGain = context.createGain();
+    engineGain.gain.value = 0.035;
+    oscillator.connect(filter);
+    filter.connect(engineGain);
+    engineGain.connect(output);
+    oscillator.start();
+    started = true;
+  }
+  function update(speed, drifting, boosting) {
+    if (!started || !enabled || !context) return;
+    const now = context.currentTime;
+    oscillator.frequency.setTargetAtTime(52 + Math.min(210, Math.abs(speed) * 3.8) + (boosting ? 34 : 0), now, 0.07);
+    engineGain.gain.setTargetAtTime(0.02 + Math.min(0.07, Math.abs(speed) * 0.0013) + (drifting ? 0.018 : 0), now, 0.1);
+  }
+  function setEnabled(value) {
+    enabled = Boolean(value);
+    if (output && context) output.gain.setTargetAtTime(enabled ? 0.42 : 0, context.currentTime, 0.04);
+  }
+  function close() {
+    try { oscillator?.stop(); } catch {}
+    context?.close();
+  }
+  return { start, update, setEnabled, close, get enabled() { return enabled; } };
+}
+
+function createInput() {
+  const state = { steer: 0, throttle: 0, brake: false, handbrake: false, boost: false };
+  const pointers = new Map();
+  const keys = new Set();
+  let stickId = null;
+  const stick = document.getElementById("steer-stick");
+  const knob = document.getElementById("steer-knob");
+  const touchButtons = document.querySelectorAll("[data-control]");
+  const resetSteer = () => {
+    state.steer = 0;
+    if (knob) knob.style.transform = "translate(0,0)";
+  };
+  function moveStick(event) {
+    if (event.pointerId !== stickId) return;
+    const rect = stick.getBoundingClientRect();
+    const max = rect.width * 0.33;
+    state.steer = clamp((event.clientX - rect.left - rect.width / 2) / max, -1, 1);
+    knob.style.transform = "translate(" + (state.steer * max) + "px,0)";
+  }
+  stick.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    stickId = event.pointerId;
+    stick.setPointerCapture(event.pointerId);
+    moveStick(event);
+  });
+  stick.addEventListener("pointermove", moveStick);
+  const releaseStick = (event) => {
+    if (event.pointerId === stickId) { stickId = null; resetSteer(); }
+  };
+  stick.addEventListener("pointerup", releaseStick);
+  stick.addEventListener("pointercancel", releaseStick);
+  touchButtons.forEach((button) => {
+    const action = button.dataset.control;
+    button.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      button.setPointerCapture(event.pointerId);
+      pointers.set(event.pointerId, action);
+      button.classList.add("active");
+    });
+    const release = (event) => {
+      const key = pointers.get(event.pointerId);
+      if (!key) return;
+      pointers.delete(event.pointerId);
+      if (![...pointers.values()].includes(key)) button.classList.remove("active");
+    };
+    button.addEventListener("pointerup", release);
+    button.addEventListener("pointercancel", release);
+    button.addEventListener("lostpointercapture", release);
+  });
+  window.addEventListener("keydown", (event) => {
+    const key = event.key.toLowerCase();
+    if (["arrowup","arrowdown","arrowleft","arrowright"," "].includes(key)) event.preventDefault();
+    keys.add(key);
+  });
+  window.addEventListener("keyup", (event) => keys.delete(event.key.toLowerCase()));
+  function read() {
+    state.throttle = (pointersHas("gas") || keys.has("w") || keys.has("arrowup")) ? 1 : 0;
+    state.brake = pointersHas("brake") || keys.has("s") || keys.has("arrowdown");
+    state.handbrake = pointersHas("drift") || keys.has(" ");
+    state.boost = pointersHas("boost") || keys.has("shift");
+    if (keys.has("a") || keys.has("arrowleft")) state.steer = -1;
+    else if (keys.has("d") || keys.has("arrowright")) state.steer = 1;
+    else if (stickId === null) {
+      state.steer = pointersHas("left") ? -1 : pointersHas("right") ? 1 : 0;
+    }
+    return state;
+  }
+  function pointersHas(action) {
+    for (const value of pointers.values()) if (value === action) return true;
+    return false;
+  }
+  function reset() {
+    pointers.clear();
+    keys.clear();
+    resetSteer();
+    state.throttle = 0;
+    state.brake = false;
+    state.handbrake = false;
+    state.boost = false;
+    touchButtons.forEach((button) => button.classList.remove("active"));
+  }
+  function dispose() {
+    reset();
+  }
+  return { read, reset, dispose };
+}
+
+export async function startCarGame() {
+  const byId = (id) => document.getElementById(id);
+  const host = byId("scene-host");
+  const status = byId("asset-status");
+  const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false, powerPreference: "high-performance" });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.08;
+  renderer.shadowMap.enabled = false;
+  renderer.domElement.id = "drive-canvas";
+  host.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x879a8d);
+  scene.fog = new THREE.FogExp2(0x9cae9d, 0.00165);
+  const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.1, 1700);
+  camera.position.set(0, 5.2, -12.5);
+
+  const hemi = new THREE.HemisphereLight(0xd9e8d3, 0x283528, 1.42);
+  scene.add(hemi);
+  const sun = new THREE.DirectionalLight(0xffe4bd, 3.1);
+  sun.position.set(-45, 85, -32);
+  scene.add(sun);
+  const fill = new THREE.DirectionalLight(0xa4c6dc, 0.7);
+  fill.position.set(35, 30, 65);
+  scene.add(fill);
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const environment = pmrem.fromScene(new RoomEnvironment(), 0.035);
+  scene.environment = environment.texture;
+  pmrem.dispose();
+
+  const shared = makeSharedWorld(renderer);
+  scene.add(shared.cloudMesh);
+  const performanceUI = makePerformance(renderer);
+  const loadingManager = new THREE.LoadingManager();
+  loadingManager.onError = (url) => console.warn("[FORESTLINE] asset load error:", url);
+  const draco = new DRACOLoader(loadingManager);
+  draco.setDecoderPath("https://www.gstatic.com/draco/versioned/decoders/1.5.7/");
+  const loader = new GLTFLoader(loadingManager);
+  loader.setDRACOLoader(draco);
+  loader.setMeshoptDecoder(MeshoptDecoder);
+
+  let physicsWorld = null;
+  let playerBody = null;
+  let playerCollider = null;
+  let world = null;
+  let currentCar = null;
+  let importedMap = null;
+  let importedMapScale = 1;
+  let started = false;
+  let paused = false;
+  let lastFrame = 0;
+  let lastRender = 0;
+  let accumulator = 0;
+  let totalDistance = 0;
+  let bestDistance = Number(localStorage.getItem("forestline-best-distance") || 0);
+  let yaw = 0;
+  let speed = 0;
+  let boostEnergy = 100;
+  let driftTime = 0;
+  let elapsed = 0;
+  let cameraMode = 0;
+  let quality = localStorage.getItem("forestline-quality") || "balanced";
+  const qualityHeights = { high: 1.5, balanced: 1.25, battery: 0.95 };
+  let carWheels = [];
+  let waterMeshes = [];
+  const cameraTarget = new THREE.Vector3();
+  const cameraDesired = new THREE.Vector3();
+  const cameraLook = new THREE.Vector3();
+  const forward = new THREE.Vector3();
+  const side = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  const carRoot = new THREE.Group();
+  carRoot.name = "player-car";
+  scene.add(carRoot);
+
+  function setStatus(message) {
+    if (status) status.textContent = message;
+  }
+  function addFallbackCar() {
+    if (currentCar) {
+      carRoot.remove(currentCar.root);
+      disposeObject(currentCar.root);
+    }
+    const fallback = createCarFallback();
+    currentCar = fallback;
+    carRoot.add(fallback.root);
+    carWheels = fallback.wheels;
+  }
+  addFallbackCar();
+
+  async function loadModelFile(file, kind) {
+    setStatus("OPTIMIZING / LOADING " + (kind === "car" ? "PORSCHE" : "FOREST MAP") + "…");
+    const gltf = await loadCompressedGLB(file, loader);
+    const root = gltf.scene;
+    root.updateMatrixWorld(true);
+    if (kind === "car") {
+      const box = new THREE.Box3().setFromObject(root);
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      box.getSize(size);
+      box.getCenter(center);
+      const scale = 4.55 / Math.max(size.x, size.z);
+      root.scale.setScalar(scale);
+      root.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+      root.rotation.y = Math.PI;
+      root.traverse((node) => {
+        if (!node.isMesh) return;
+        node.castShadow = true;
+        const b = new THREE.Box3().setFromObject(node);
+        const s = new THREE.Vector3();
+        const c = new THREE.Vector3();
+        b.getSize(s);
+        b.getCenter(c);
+        if (s.y > 0.48 && s.z > 0.48 && s.x < 0.48 && Math.abs(c.x) > 0.55) carWheels.push(node);
+      });
+      if (currentCar) {
+        carRoot.remove(currentCar.root);
+        disposeObject(currentCar.root);
+      }
+      currentCar = { root, gltf, imported: true };
+      carRoot.add(root);
+      setStatus("PORSCHE 911 READY · " + file.name);
+      byId("car-chip").textContent = "PORSCHE LOADED";
+      byId("car-chip").classList.add("loaded");
+    } else {
+      if (importedMap) {
+        scene.remove(importedMap);
+        disposeObject(importedMap);
+      }
+      const bounds = new THREE.Box3().setFromObject(root);
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      bounds.getSize(size);
+      bounds.getCenter(center);
+      importedMapScale = 300 / Math.max(size.x, size.z);
+      root.scale.setScalar(importedMapScale);
+      root.position.set(-center.x * importedMapScale, -bounds.min.y * importedMapScale - 0.22, 125 - center.z * importedMapScale);
+      root.updateMatrixWorld(true);
+      root.traverse((node) => {
+        if (node.isMesh) {
+          node.castShadow = true;
+          node.receiveShadow = true;
+        }
+      });
+      importedMap = root;
+      importedMap.name = "uploaded-forest-environment";
+      scene.add(importedMap);
+      setStatus("FOREST MAP READY · " + file.name);
+      byId("map-chip").textContent = "FOREST MAP LOADED";
+      byId("map-chip").classList.add("loaded");
+    }
+    if (started) renderHud();
+    return true;
+  }
+
+  byId("car-file").addEventListener("change", async (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    try { await loadModelFile(file, "car"); }
+    catch (error) { console.error(error); setStatus("PORSCHE LOAD FAILED · " + (error.message || "Unknown error")); }
+    event.target.value = "";
+  });
+  byId("map-file").addEventListener("change", async (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    try { await loadModelFile(file, "map"); }
+    catch (error) { console.error(error); setStatus("FOREST MAP LOAD FAILED · " + (error.message || "Unknown error")); }
+    event.target.value = "";
+  });
+  byId("import-car").addEventListener("click", () => byId("car-file").click());
+  byId("import-map").addEventListener("click", () => byId("map-file").click());
+
+  await RAPIER.init();
+  physicsWorld = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+  physicsWorld.timestep = FIXED_DT;
+  world = createInfiniteWorld(scene, physicsWorld, shared);
+  world.ensure(0);
+  const spawnY = roadHeight(0) + 0.43;
+  playerBody = physicsWorld.createRigidBody(
+    RAPIER.RigidBodyDesc.dynamic()
+      .setTranslation(roadCenter(0), spawnY, 0)
+      .setLinearDamping(0.22)
+      .setAngularDamping(5.5)
+      .setCanSleep(false)
+      .setCcdEnabled(true)
+      .setEnabledRotations(false, true, false)
+  );
+  playerCollider = physicsWorld.createCollider(
+    RAPIER.ColliderDesc.cuboid(CAR_WIDTH * 0.48, 0.42, CAR_LENGTH * 0.46)
+      .setFriction(0.86)
+      .setRestitution(0.025)
+      .setDensity(1.15),
+    playerBody
+  );
+
+  const input = createInput();
+  const audio = createAudio();
+  const startScreen = byId("start-screen");
+  const pauseScreen = byId("pause-screen");
+  const settingsScreen = byId("settings-screen");
+  const hud = byId("drive-hud");
+  const controls = byId("drive-controls");
+
+  function resetCar() {
+    const y = roadHeight(0) + 0.43;
+    playerBody.setTranslation({ x: roadCenter(0), y, z: 0 }, true);
+    playerBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    playerBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    playerBody.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+    yaw = 0;
+    speed = 0;
+    totalDistance = 0;
+    accumulator = 0;
+    input.reset();
+  }
+  function renderHud() {
+    const kmh = Math.round(Math.abs(speed) * 3.6);
+    byId("speed-value").textContent = String(kmh).padStart(3, "0");
+    byId("gear-value").textContent = speed < -0.7 ? "R" : kmh < 3 ? "N" : String(Math.min(6, Math.max(1, Math.ceil(kmh / 42))));
+    byId("distance-value").textContent = (totalDistance / 1000).toFixed(2) + " KM";
+    byId("best-value").textContent = (bestDistance / 1000).toFixed(2) + " KM";
+    byId("boost-fill").style.width = boostEnergy + "%";
+    byId("status-value").textContent = Math.abs(playerBody.translation().x - roadCenter(playerBody.translation().z)) > ROAD_WIDTH * 0.65 ? "OFF ROAD" : "GRAVEL RUN";
+    byId("weather-value").textContent = byId("weather-select").value;
+  }
+  function setDriving(active) {
+    hud.classList.toggle("is-hidden", !active);
+    controls.classList.toggle("is-hidden", !active);
+    byId("bottom-tools").classList.toggle("is-hidden", !active);
+    startScreen.classList.toggle("is-hidden", active);
+    if (active) {
+      started = true;
+      paused = false;
+      lastFrame = 0;
+      audio.start().catch(() => {});
+      audio.setEnabled(byId("sound-toggle").checked);
+      setStatus("ENGINE READY · FORESTLINE INFINITE DRIVE");
+    }
+  }
+  byId("start-drive").addEventListener("click", () => setDriving(true));
+  byId("pause-drive").addEventListener("click", () => {
+    if (!started) return;
+    paused = true;
+    pauseScreen.classList.remove("is-hidden");
+    controls.classList.add("is-hidden");
+    byId("bottom-tools").classList.add("is-hidden");
+  });
+  byId("resume-drive").addEventListener("click", () => {
+    paused = false;
+    pauseScreen.classList.add("is-hidden");
+    controls.classList.remove("is-hidden");
+    byId("bottom-tools").classList.remove("is-hidden");
+    lastFrame = 0;
+  });
+  byId("restart-drive").addEventListener("click", () => {
+    resetCar();
+    pauseScreen.classList.add("is-hidden");
+    controls.classList.remove("is-hidden");
+    byId("bottom-tools").classList.remove("is-hidden");
+    paused = false;
+  });
+  byId("open-settings").addEventListener("click", () => {
+    paused = true;
+    settingsScreen.classList.remove("is-hidden");
+  });
+  byId("settings-done").addEventListener("click", () => {
+    settingsScreen.classList.add("is-hidden");
+    if (!pauseScreen.classList.contains("is-hidden")) return;
+    paused = false;
+    controls.classList.remove("is-hidden");
+    byId("bottom-tools").classList.remove("is-hidden");
+  });
+  byId("camera-toggle").addEventListener("click", () => {
+    cameraMode = (cameraMode + 1) % 3;
+    byId("camera-toggle").textContent = ["CHASE", "CLOSE", "FAR"][cameraMode];
+  });
+  byId("reset-car").addEventListener("click", () => {
+    const p = playerBody.translation();
+    const z = p.z;
+    playerBody.setTranslation({ x: roadCenter(z), y: roadHeight(z) + 0.43, z }, true);
+    playerBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    playerBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    yaw = Math.atan(roadSlope(z));
+    playerBody.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);
+    speed = 0;
+    input.reset();
+  });
+  byId("quality-select").value = quality;
+  byId("quality-select").addEventListener("change", (event) => {
+    quality = event.target.value;
+    localStorage.setItem("forestline-quality", quality);
+    resize();
+  });
+  byId("sound-toggle").addEventListener("change", (event) => audio.setEnabled(event.target.checked));
+  byId("weather-select").addEventListener("change", (event) => {
+    const v = event.target.value;
+    scene.fog.density = v === "MIST" ? 0.0028 : v === "RAIN" ? 0.00205 : 0.00165;
+    scene.background.set(v === "MIST" ? 0x9ca99e : v === "RAIN" ? 0x52636b : 0x879a8d);
+    hemi.intensity = v === "RAIN" ? 1.0 : v === "MIST" ? 1.25 : 1.42;
+    sun.intensity = v === "RAIN" ? 1.45 : v === "MIST" ? 2.1 : 3.1;
+    rainGroup.visible = v === "RAIN";
+  });
+
+  const rainPositions = new Float32Array(280 * 3);
+  const rainGeo = new THREE.BufferGeometry();
+  for (let i = 0; i < 280; i++) {
+    rainPositions[i * 3] = (Math.random() - 0.5) * 70;
+    rainPositions[i * 3 + 1] = Math.random() * 25;
+    rainPositions[i * 3 + 2] = (Math.random() - 0.5) * 85;
+  }
+  rainGeo.setAttribute("position", new THREE.BufferAttribute(rainPositions, 3));
+  const rainGroup = new THREE.Points(rainGeo, new THREE.PointsMaterial({ color: 0xd2e5eb, size: 0.085, transparent: true, opacity: 0.56 }));
+  rainGroup.visible = false;
+  scene.add(rainGroup);
+
+  function updatePhysics(dt) {
+    const control = input.read();
+    const p = playerBody.translation();
+    const roadX = roadCenter(p.z);
+    const roadOffset = p.x - roadX;
+    const offroad = Math.abs(roadOffset) > ROAD_WIDTH * 0.55;
+    const grip = offroad ? 0.4 : 1;
+    const current = playerBody.linvel();
+    if (control.throttle) {
+      if (speed < 0) speed = Math.min(0, speed + 17 * dt);
+      else speed += (offroad ? 7 : 13.5) * dt;
+    } else if (control.brake) {
+      if (speed > 1.2) speed -= 27 * dt;
+      else speed -= 8.5 * dt;
+    } else {
+      speed *= Math.max(0, 1 - (offroad ? 1.55 : 0.58) * dt);
+    }
+    const boosting = control.boost && boostEnergy > 0 && speed > 6;
+    if (boosting) {
+      speed += 18 * dt;
+      boostEnergy = Math.max(0, boostEnergy - 26 * dt);
+    } else boostEnergy = Math.min(100, boostEnergy + 7.5 * dt);
+    if (control.handbrake && Math.abs(speed) > 4) {
+      speed *= Math.max(0, 1 - 0.75 * dt);
+      driftTime += dt;
+    } else driftTime = Math.max(0, driftTime - 2.5 * dt);
+    speed = clamp(speed, -10, 65);
+    const turnRate = control.handbrake ? 1.95 : 1.25;
+    const steerAmount = clamp(Math.abs(speed) / 10, 0.2, 1.3);
+    yaw += control.steer * turnRate * steerAmount * dt * (speed < 0 ? -1 : 1);
+    const targetPathYaw = Math.atan(roadSlope(p.z));
+    const curveAssist = clamp((roadX - p.x) * 0.018, -0.22, 0.22);
+    const blend = offroad ? 0.008 : 0.022;
+    yaw += (targetPathYaw - yaw) * blend;
+    forward.set(Math.sin(yaw), 0, Math.cos(yaw));
+    side.set(Math.cos(yaw), 0, -Math.sin(yaw));
+    const slip = control.handbrake ? control.steer * Math.abs(speed) * 0.25 : control.steer * Math.abs(speed) * 0.025;
+    const vx = forward.x * speed + side.x * slip - curveAssist;
+    const vz = forward.z * speed + side.z * slip;
+    playerBody.setLinvel({ x: vx, y: current.y, z: vz }, true);
+    playerBody.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);
+    physicsWorld.step();
+    const now = playerBody.translation();
+    const deltaZ = Math.max(0, now.z - p.z);
+    totalDistance += Math.abs(speed) * dt;
+    if (Math.abs(now.x - roadCenter(now.z)) > 76 || now.y < -4) {
+      playerBody.setTranslation({ x: roadCenter(now.z), y: roadHeight(now.z) + 0.43, z: now.z }, true);
+      playerBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      speed = 0;
+      yaw = Math.atan(roadSlope(now.z));
+    }
+    if (totalDistance > bestDistance) {
+      bestDistance = totalDistance;
+      if (Math.floor(bestDistance) % 25 === 0) localStorage.setItem("forestline-best-distance", String(bestDistance));
+    }
+    audio.update(speed, driftTime > 0.06, boosting);
+    renderHud();
+  }
+
+  function updateCarVisual(dt) {
+    const p = playerBody.translation();
+    const rot = playerBody.rotation();
+    carRoot.position.set(p.x, p.y - 0.43, p.z);
+    carRoot.rotation.y = yaw + Math.PI;
+    carRoot.rotation.z = driftTime > 0.02 ? -input.read().steer * 0.045 : 0;
+    const wheelSpin = speed * dt / 0.43;
+    for (const wheel of carWheels) {
+      if (wheel && wheel.rotation) wheel.rotation.x += wheelSpin;
+    }
+  }
+  function updateCamera(dt) {
+    const p = playerBody.translation();
+    const dist = cameraMode === 1 ? 7.4 : cameraMode === 2 ? 16.5 : 11.7;
+    const height = cameraMode === 1 ? 3.25 : cameraMode === 2 ? 8.2 : 5.3;
+    const backX = Math.sin(yaw) * dist;
+    const backZ = Math.cos(yaw) * dist;
+    cameraDesired.set(p.x - backX, p.y + height, p.z - backZ);
+    camera.position.lerp(cameraDesired, 1 - Math.exp(-4.6 * dt));
+    cameraLook.set(p.x + Math.sin(yaw) * 3.7, p.y + 0.9, p.z + Math.cos(yaw) * 8.2);
+    camera.lookAt(cameraLook);
+    camera.up.copy(up);
+    const targetFov = 56 + Math.min(9, Math.abs(speed) * 0.12);
+    camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 2.6);
+    camera.updateProjectionMatrix();
+  }
+  function updateRain(dt) {
+    if (!rainGroup.visible) return;
+    const p = playerBody.translation();
+    rainGroup.position.set(p.x, p.y + 7, p.z);
+    const attr = rainGeo.attributes.position;
+    for (let i = 0; i < 280; i++) {
+      const y = attr.getY(i) - dt * 27;
+      attr.setY(i, y < -6 ? 25 : y);
+    }
+    attr.needsUpdate = true;
+  }
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, qualityHeights[quality] || 1.25);
+    renderer.setPixelRatio(Math.min(dpr, 1.5));
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    camera.updateProjectionMatrix();
+  }
+  window.addEventListener("resize", resize, { passive: true });
+  window.addEventListener("orientationchange", () => setTimeout(resize, 180), { passive: true });
+  document.addEventListener("visibilitychange", () => {
+    lastFrame = 0;
+    accumulator = 0;
+    if (document.hidden) audio.setEnabled(false);
+    else audio.setEnabled(byId("sound-toggle").checked);
+  });
+
+  const fpsToggle = byId("perf-toggle");
+  fpsToggle.addEventListener("click", () => performanceUI.toggle());
+  if (new URLSearchParams(location.search).get("debug") === "1") performanceUI.panel?.classList.remove("is-hidden");
+
+  let frameCount = 0;
+  function frame(now) {
+    requestAnimationFrame(frame);
+    if (!lastFrame) lastFrame = now;
+    const delta = Math.min(0.06, Math.max(0, (now - lastFrame) / 1000));
+    lastFrame = now;
+    if (document.hidden) return;
+    if (now - lastRender < 1000 / 60 - 0.25) return;
+    lastRender = now;
+    performanceUI.update();
+    if (started && !paused) {
+      accumulator = Math.min(0.14, accumulator + delta);
+      let steps = 0;
+      while (accumulator >= FIXED_DT && steps < 4) {
+        updatePhysics(FIXED_DT);
+        accumulator -= FIXED_DT;
+        steps++;
+      }
+      elapsed += delta;
+      world.update(delta, playerBody.translation().z);
+      updateCarVisual(delta);
+      updateRain(delta);
+      updateCamera(delta || 0.016);
+    } else {
+      updateCamera(delta || 0.016);
+    }
+    renderer.render(scene, camera);
+    performanceUI.afterRender();
+    frameCount++;
+  }
+  requestAnimationFrame(frame);
+  resize();
+
+  byId("loading-screen").classList.add("is-hidden");
+  setStatus("READY · IMPORT YOUR MODELS OR START THE DRIVE");
+  return {
+    renderer, scene, camera, physicsWorld, playerBody,
+    destroy() {
+      input.dispose();
+      audio.close();
+      world.dispose();
+      shared.dispose();
+      performanceUI.dispose();
+      disposeObject(carRoot);
+      if (importedMap) disposeObject(importedMap);
+      environment.dispose();
+      renderer.dispose();
+      renderer.domElement.remove();
+      draco.dispose();
+      physicsWorld.free();
+      window.removeEventListener("resize", resize);
+    }
+  };
+}
