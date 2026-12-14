@@ -1533,27 +1533,33 @@ export async function startCarGame() {
     speed = clamp(speed, -9, 58);
 
     const reverseSign = speed < -0.5 ? -1 : 1;
-    const steeringBias = control.steer * reverseSign * (control.handbrake ? 0.52 : 0.34);
-    const recoveryBias = offroad ? control.steer * reverseSign * 0.12 : steeringBias;
-    const targetYaw = pathYaw + recoveryBias;
-    const yawError = THREE.MathUtils.euclideanModulo(targetYaw - yaw + Math.PI, Math.PI * 2) - Math.PI;
-    const yawResponse = offroad ? 5.6 : control.handbrake ? 3.2 : 4.6;
-    yaw += yawError * (1 - Math.exp(-yawResponse * dt));
+    const speedSteerAuthority = 0.18 + 0.82 * clamp(Math.abs(speed) / 23, 0, 1);
+    const steerRate = (control.handbrake ? 1.28 : 0.88) * speedSteerAuthority;
+    // Steering input changes the vehicle heading continuously, rather than
+    // merely adding a fixed heading offset that fades away on the next frame.
+    yaw += control.steer * steerRate * reverseSign * dt;
+    const yawError = THREE.MathUtils.euclideanModulo(pathYaw - yaw + Math.PI, Math.PI * 2) - Math.PI;
+    const pathAssist = offroad
+      ? (Math.abs(control.steer) > 0.08 ? 0.9 : 3.2)
+      : (Math.abs(control.steer) > 0.08 ? 0.24 : 1.55);
+    yaw += yawError * (1 - Math.exp(-pathAssist * dt));
 
     forward.set(Math.sin(yaw), 0, Math.cos(yaw));
     side.set(Math.cos(yaw), 0, -Math.sin(yaw));
 
-    const correctionGain = offroad ? 2.35 : 1.2;
-    const dampingGain = offroad ? 2.15 : 1.35;
+    // Lane assistance damps unintended drift, but deliberately yields to
+    // player steering so the road doesn't cancel the joystick.
+    const correctionGain = offroad ? 1.75 : (Math.abs(control.steer) > 0.08 ? 0.18 : 0.62);
+    const dampingGain = offroad ? 1.45 : 0.62;
     const lateralCorrection = clamp(
       -roadOffset * correctionGain - lateralVelocity * dampingGain,
-      -14,
-      14
+      -13,
+      13
     );
-    const grip = offroad ? 0.48 : 1;
+    const grip = offroad ? 0.58 : 1;
     const slip = (control.handbrake
-      ? control.steer * Math.abs(speed) * 0.19
-      : control.steer * Math.abs(speed) * 0.012) * grip;
+      ? control.steer * Math.abs(speed) * 0.22
+      : control.steer * Math.abs(speed) * 0.018) * grip;
 
     const vx = forward.x * speed + normalX * lateralCorrection + side.x * slip;
     const vz = forward.z * speed + normalZ * lateralCorrection + side.z * slip;
