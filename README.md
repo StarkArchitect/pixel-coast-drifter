@@ -35,9 +35,9 @@ The browser unpacks gzip locally and parses the GLB. The files are not uploaded 
 ## Systems
 
 - Infinite procedural dirt-road streaming with cleanup behind the player.
-- Rapier rigid-body chassis, fixed-step simulation, road collision mesh and off-road grip.
+- Rapier rigid-body chassis, fixed-step simulation, road and terrain trimesh collision, road-tangent steering assistance and off-road recovery.
 - Importable owner-supplied Porsche GLB and forest map GLB.
-- Instanced trees, crowns, rocks and clouds.
+- Layered instanced spruce crowns, broadleaf canopies, trunks, grasses, bushes, rocks and drifting cloud banks.
 - Animated roadside water, mist/rain weather settings, fog and PBR lighting.
 - Chase/close/far cameras, speed/gear/distance HUD and touch controls.
 - Synthesized engine audio.
