@@ -117,7 +117,7 @@ function makeWindMaterial(material, timeUniform) {
     );
     shader.vertexShader = shader.vertexShader.replace(
       "#include <begin_vertex>",
-      "#include <begin_vertex>\nfloat windWeight = smoothstep(0.0, 4.0, position.y);\ntransformed.x += sin(uForestWind * 1.35 + position.x * 0.7 + position.z * 0.22) * 0.11 * windWeight;"
+      "#include <begin_vertex>\nfloat windWeight = smoothstep(0.0, 0.9, position.y);\ntransformed.x += sin(uForestWind * 1.35 + position.x * 0.7 + position.z * 0.22) * 0.11 * windWeight;"
     );
   };
   material.customProgramCacheKey = () => "forestline-wind-v1";
@@ -294,7 +294,7 @@ function createForestInstances(group, startZ, shared, chunkIndex) {
     const isBroadleaf = rng() < 0.24;
     const trunkHeight = (isBroadleaf ? 3.0 : 3.55) * scale;
     const trunkWidth = (0.78 + rng() * 0.36) * scale;
-    dummy.position.set(x, y + trunkHeight * 0.5, z);
+    dummy.position.set(x, y, z);
     dummy.rotation.set(0, rotation, 0);
     dummy.scale.set(trunkWidth, trunkHeight, trunkWidth);
     dummy.updateMatrix();
@@ -1258,13 +1258,13 @@ export async function startCarGame() {
   }
   function updateCamera(dt) {
     const p = playerBody.translation();
-    const dist = cameraMode === 1 ? 6.8 : cameraMode === 2 ? 15.2 : 9.7;
-    const height = cameraMode === 1 ? 3.0 : cameraMode === 2 ? 7.2 : 4.35;
+    const dist = cameraMode === 1 ? 7.4 : cameraMode === 2 ? 15.2 : 10.8;
+    const height = cameraMode === 1 ? 5.8 : cameraMode === 2 ? 7.5 : 6.0;
     const backX = Math.sin(yaw) * dist;
     const backZ = Math.cos(yaw) * dist;
     cameraDesired.set(p.x - backX, p.y + height, p.z - backZ);
     const groundAhead = terrainHeight(cameraDesired.x, cameraDesired.z);
-    cameraDesired.y = Math.max(cameraDesired.y, groundAhead + 3.4);
+    cameraDesired.y = Math.max(cameraDesired.y, groundAhead + 6.0);
     camera.position.lerp(cameraDesired, 1 - Math.exp(-5.2 * dt));
     cameraLook.set(p.x + Math.sin(yaw) * 2.0, p.y + 0.75, p.z + Math.cos(yaw) * 5.6);
     camera.lookAt(cameraLook);
