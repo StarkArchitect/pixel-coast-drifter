@@ -814,6 +814,12 @@ export async function startCarGame() {
       byId("map-chip").textContent = "FOREST MAP LOADED";
       byId("map-chip").classList.add("loaded");
     }
+    setStatus("COMPILING " + (kind === "car" ? "PORSCHE" : "FOREST") + " MATERIALS…");
+    try {
+      await renderer.compileAsync(scene, camera);
+    } catch (error) {
+      console.warn("[FORESTLINE] Imported model shader warm-up skipped:", error);
+    }
     if (started) renderHud();
     return true;
   }
@@ -1018,7 +1024,7 @@ export async function startCarGame() {
     yaw += (targetPathYaw - yaw) * blend;
     forward.set(Math.sin(yaw), 0, Math.cos(yaw));
     side.set(Math.cos(yaw), 0, -Math.sin(yaw));
-    const slip = control.handbrake ? control.steer * Math.abs(speed) * 0.25 : control.steer * Math.abs(speed) * 0.025;
+    const slip = (control.handbrake ? control.steer * Math.abs(speed) * 0.25 : control.steer * Math.abs(speed) * 0.025) * grip;
     const vx = forward.x * speed + side.x * slip + curveAssist;
     const vz = forward.z * speed + side.z * slip;
     playerBody.setLinvel({ x: vx, y: current.y, z: vz }, true);
@@ -1134,6 +1140,12 @@ export async function startCarGame() {
     renderer.render(scene, camera);
     performanceUI.afterRender();
     frameCount++;
+  }
+  window.__FORESTLINE_BOOT_STAGE__ = "shader-warmup";
+  try {
+    await renderer.compileAsync(scene, camera);
+  } catch (error) {
+    console.warn("[FORESTLINE] Initial shader warm-up skipped:", error);
   }
   requestAnimationFrame(frame);
   resize();
